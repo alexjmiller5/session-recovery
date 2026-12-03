@@ -34,6 +34,8 @@ For example, using native Keychain storage on macOS:
 
 Enroll credentials from the native logged-in desktop session using its supported secure-storage interface. SSH shells cannot necessarily access or write the login Keychain. Reenroll replacement machines; never restore copied agent OAuth sessions. Keep the repository URL, encryption password and recovery credentials in independently accessible recovery storage. Losing the password makes Restic data unrecoverable.
 
+macOS folder permissions are separate from credential enrollment. A background collector scanning Desktop or Documents can pause on a system permission dialog. Approve the collector's intended folder access on that Mac, using Screen Sharing for a headless host, then verify a fresh `last_success` and capture coverage with `status`. An updated executable identity can require renewed macOS approval.
+
 ## Protection and retention
 
 Task links stay protected even after completion or cancellation. `finish --agent codex --session <uuid>` marks work done without releasing its task links. `pin <key>` adds manual protection. `release <key> --task <id> --yes` explicitly releases one association, with a ninety-day grace period. Only authorize release after the owner requests it. Other task links, manual pins, live sessions and resumed work still protect the conversation. Unknown/incomplete discovery blocks maintenance. Disappeared sources retain their last verified bundle.
