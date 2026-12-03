@@ -10,6 +10,7 @@ import httpx
 
 from .backup import backup, recover_state, state_lock
 from .config import Config, config_path
+from .credentials import enroll, receive
 from .maintenance import check, drill, maintenance
 from .registry import Registry, atomic_json
 from .restic import Restic
@@ -57,9 +58,21 @@ def main():
     sub.add_parser("drill")
     maint = sub.add_parser("maintenance")
     maint.add_argument("--apply", action="store_true")
+    credentials = sub.add_parser(
+        "credentials", help="Import JSON credentials through native secure storage"
+    )
+    credentials.add_argument("--stdin", required=True, action="store_true")
+    credentials.add_argument("--desktop", action="store_true")
+    receiver = sub.add_parser("credential-receive", help=argparse.SUPPRESS)
+    receiver.add_argument("socket", type=Path)
     args = parser.parse_args()
     try:
-        if args.command == "config" and args.stdin:
+        if args.command == "credentials":
+            result = enroll(json.load(sys.stdin), args.desktop)
+        elif args.command == "credential-receive":
+            receive(args.socket)
+            return 0
+        elif args.command == "config" and args.stdin:
             config = Config.model_validate_json(sys.stdin.read())
             atomic_json(args.config, config.model_dump(mode="json"))
             result = {"configured": True}
@@ -111,6 +124,7 @@ def main():
         print(json.dumps(result, indent=2))
     except (
         OSError,
+        RuntimeError,
         ValueError,
         KeyError,
         sqlite3.Error,

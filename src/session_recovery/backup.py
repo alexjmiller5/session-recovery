@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -16,6 +17,44 @@ from .capture import capture, discover, verify_bundle
 from .registry import Registry, atomic_json, eligible
 from .restic import Restic
 from .tasks import read_tasks, reconcile
+from .workspace import capture_workspace
+
+
+def collect_workspaces(config, sessions):
+    index_path = config.state_dir / "workspaces.json"
+    index = json.loads(index_path.read_text()) if index_path.exists() else {}
+    roots = {str(p): False for p in config.workspace_roots}
+    roots.update({str(p): True for p in config.artifact_roots})
+    for cwd in {s.cwd for s in sessions if s.cwd}:
+        if Path(cwd).is_dir():
+            result = subprocess.run(
+                ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if result.returncode == 0:
+                roots.setdefault(result.stdout.strip(), False)
+    errors = []
+    for root, artifacts in roots.items():
+        source = Path(root)
+        identifier = hashlib.sha256(root.encode()).hexdigest()
+        if not source.is_dir() or config.state_dir.resolve().is_relative_to(source.resolve()):
+            errors.append(f"Workspace unavailable or contains recovery state: {root}")
+            continue
+        relative = f"workspace-cache/{identifier}/{uuid.uuid4().hex}"
+        target = config.state_dir / relative
+        try:
+            result = capture_workspace(source, target, config.max_file_bytes, artifacts)
+            if result["errors"]:
+                errors.append(f"Workspace incomplete: {root}")
+            else:
+                index[identifier] = {"root": root, "bundle": relative}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            errors.append(f"Workspace capture failed: {root}")
+    atomic_json(index_path, index)
+    return index, errors
 
 
 @contextmanager
@@ -84,6 +123,7 @@ def _backup(config, baseline):
         errors.extend(task_state["errors"])
     except (
         OSError,
+        RuntimeError,
         ValueError,
         KeyError,
         sqlite3.Error,
@@ -106,6 +146,7 @@ def _backup(config, baseline):
             registry.sessions[key]["bundle"] = str(bundle.relative_to(config.state_dir))
         except (
             OSError,
+            RuntimeError,
             ValueError,
             KeyError,
             sqlite3.Error,
@@ -114,6 +155,8 @@ def _backup(config, baseline):
         ) as exc:
             errors.append(f"{key}: {exc}")
     now = time.time()
+    workspaces, workspace_errors = collect_workspaces(config, sessions)
+    errors.extend(workspace_errors)
     status_path = config.state_dir / "status.json"
     old_status = json.loads(status_path.read_text()) if status_path.exists() else {}
     baseline_until = max(old_status.get("baseline_until", 0), now + 90 * 86400 if baseline else 0)
@@ -149,6 +192,11 @@ def _backup(config, baseline):
         selected[key] = {**entry, "bundle": f"bundles/{identifier}"}
     atomic_json(snapshot / "registry.json", selected)
     atomic_json(snapshot / "herdr.json", herdr)
+    for identifier, entry in workspaces.items():
+        source = config.state_dir / entry["bundle"]
+        if not source.is_dir():
+            raise ValueError("Protected workspace unavailable; run recover-state before backup")
+        shutil.copytree(source, snapshot / "workspaces" / identifier, copy_function=os.link)
     coverage = {
         "missing_task_sessions": task_state["missing"],
         "errors": errors,
@@ -196,6 +244,17 @@ def recover_state(config, snapshot="latest"):
             entry["bundle"] = str(target.relative_to(config.state_dir))
             current.sessions.setdefault(key, entry)
         current.save()
+        workspaces = {}
+        for source in (root / "workspaces").glob("*"):
+            target = config.state_dir / "workspace-cache" / source.name / uuid.uuid4().hex
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source, target)
+            document = json.loads((source / "workspace.json").read_text())
+            workspaces[source.name] = {
+                "root": document["root"],
+                "bundle": str(target.relative_to(config.state_dir)),
+            }
+        atomic_json(config.state_dir / "workspaces.json", workspaces)
         coverage = json.loads((root / "coverage.json").read_text())
         atomic_json(
             config.state_dir / "status.json",

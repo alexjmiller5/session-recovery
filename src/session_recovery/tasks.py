@@ -8,6 +8,9 @@ import uuid
 
 import httpx
 
+from .registry import atomic_json
+from .table_pull import pull_table
+
 UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
@@ -51,34 +54,36 @@ def read_tasks(config):
     if not config.tasks_url:
         raise ValueError("A complete task source is required")
     token = command_value(config.tasks_token_command)
-    rows, after = [], None
+    cache_path = config.state_dir / "tasks-cache.json"
+    cached = (
+        json.loads(cache_path.read_text()) if cache_path.exists() else {"rows": {}, "state": {}}
+    )
     with httpx.Client(timeout=60) as client:
-        while True:
-            request = {
-                "table": "tasks",
-                "columns": ["id", "status", "agent_sessions", "deleted_at"],
-                "limit": 200,
-            }
-            if after:
-                request["after"] = after
+
+        def post(route, body):
             response = client.post(
-                config.tasks_url.rstrip("/") + "/v1/rows/pull",
+                config.tasks_url.rstrip("/") + route,
                 headers={"Authorization": f"Bearer {token}"},
-                json=request,
+                json=body,
             )
             response.raise_for_status()
-            data = response.json()
-            batch = data["rows"]
-            if not isinstance(batch, list):
-                raise TypeError("Incomplete task page")
-            rows.extend(batch)
-            cursor = data.get("next_cursor")
-            if cursor is None:
-                break
-            if not isinstance(cursor, str) or not batch or (after and cursor <= after):
-                raise ValueError("Nonadvancing task cursor")
-            after = cursor
-    return rows
+            return response.json()
+
+        changes = pull_table(
+            config.tasks_url,
+            token,
+            "tasks",
+            ["id", "status", "agent_sessions"],
+            cached["state"],
+            post=post,
+        )
+    rows = {} if changes["full"] else cached["rows"]
+    for row in changes["rows"]:
+        rows[row["id"]] = row
+    for deleted in changes["deleted"]:
+        rows.pop(deleted, None)
+    atomic_json(cache_path, {"rows": rows, "state": changes["state"]})
+    return list(rows.values())
 
 
 def reconcile(registry, tasks):

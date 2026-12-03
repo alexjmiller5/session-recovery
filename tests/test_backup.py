@@ -68,3 +68,21 @@ def test_recover_state_uses_offsite_bundles(configured, tmp_path):
     recover_state(c)
     result = backup(c)
     assert result["protected"] == 1
+
+
+def test_configured_workspace_is_present_in_offsite_restore(configured, tmp_path):
+    import subprocess
+
+    c, _ = configured
+    root = tmp_path / "work"
+    root.mkdir()
+    subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
+    (root / "unfinished.txt").write_text("must survive the fire")
+    c.workspace_roots = [root]
+    backup(c)
+    destination = tmp_path / "restored"
+    Restic(c).run(["restore", "latest", "--target", str(destination)])
+    assert (
+        next(destination.glob("workspaces/*/files/unfinished.txt")).read_text()
+        == "must survive the fire"
+    )

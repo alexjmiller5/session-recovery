@@ -38,16 +38,32 @@ def test_pagination_follows_cursor_even_for_short_pages(tmp_path, monkeypatch):
     from session_recovery import tasks
     from session_recovery.config import Config
 
+    mark = "2026-12-01T00:00:00.000Z"
+    marks = {
+        "tables": {"tasks": mark},
+        "at_mark": {"tasks": 2},
+        "pull_batch": {"items": 1, "rows": 200},
+    }
+    a, b = {"id": "a", "hub_at": mark}, {"id": "b", "hub_at": mark}
     replies = iter(
-        [{"rows": [{"id": "a"}], "next_cursor": "a"}, {"rows": [{"id": "b"}], "next_cursor": None}]
+        [
+            marks,
+            {"batch": [{"rows": [a], "next_cursor": "a"}]},
+            {"batch": [{"rows": [b], "next_cursor": None}]},
+            marks,
+        ]
     )
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json=next(replies)))
     original = httpx.Client
     monkeypatch.setattr(tasks.httpx, "Client", lambda **kw: original(transport=transport, **kw))
     c = Config(
         machine="test",
+        state_dir=tmp_path / "state",
         repository="local",
         tasks_url="https://example.test",
         tasks_token_command=["/usr/bin/printf", "test-credential"],
     )
-    assert tasks.read_tasks(c) == [{"id": "a"}, {"id": "b"}]
+    assert tasks.read_tasks(c) == [a, b]
+    assert tasks.read_tasks(c) == [a, b]
+    with pytest.raises(StopIteration):
+        next(replies)
