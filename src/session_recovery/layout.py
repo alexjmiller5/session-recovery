@@ -1,0 +1,98 @@
+"""Explicit native Herdr reconstruction from semantic identities, never old commands."""
+
+import copy
+import json
+import subprocess
+import uuid
+
+from .restore import destination_path
+
+
+def leaves(node):
+    if "content" in node:
+        return [node]
+    return [leaf for child in node.get("children", []) for leaf in leaves(child)]
+
+
+def plan_layout(document, tab_id, home, mappings=None):
+    matches = [
+        t for s in document["doc.get"]["value"]["spaces"] for t in s["tabs"] if t["id"] == tab_id
+    ]
+    if len(matches) != 1:
+        raise ValueError("Select exactly one saved tab")
+    tab = copy.deepcopy(matches[0])
+    saved = {x["terminal"]: x["labels"] for x in document["sessions"]}
+    records = {}
+    for leaf in leaves(tab["root"]):
+        terminal = leaf["content"].get("terminal")
+        if not terminal or terminal not in saved:
+            raise ValueError("Unsupported pane or missing native identity")
+        labels = saved[terminal]
+        agent, sid = labels.get("session.agent"), labels.get("session.id")
+        if agent not in {"codex", "claude", "pi"}:
+            raise ValueError("Only known native agent panes can be reconstructed")
+        uuid.UUID(sid)
+        cwd = destination_path(
+            labels.get("session.cwd") or str(home), str(home), home, mappings or {}
+        )
+        if not cwd.is_dir():
+            raise ValueError("Map the saved working directory before reopening")
+        argv = [agent, "resume" if agent == "codex" else "--resume", sid]
+        if agent == "pi":
+            source = labels.get("session.file")
+            if not source:
+                raise ValueError("Pi requires its exact restored session file")
+            path = destination_path(source, str(home), home, mappings or {})
+            if not path.is_file():
+                raise ValueError("Restore the Pi transcript before reopening")
+            argv = ["pi", "--session", str(path)]
+        records[terminal] = {"argv": argv, "cwd": str(cwd)}
+    return {"name": tab["name"], "tree": tab["root"], "records": records}
+
+
+def reopen_layout(document, tab_id, space_id, home, mappings=None, app="herdr-app"):
+    plan = plan_layout(document, tab_id, home, mappings)
+
+    def call(command, **args):
+        p = subprocess.run(
+            [app, "do", command, json.dumps(args)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        result = json.loads(p.stdout)
+        if result.get("error"):
+            raise ValueError("Native Herdr rejected reconstruction; inspect created panes")
+        return result
+
+    def spec(node):
+        return plan["records"][leaves(node)[0]["content"]["terminal"]]
+
+    first = spec(plan["tree"])
+    result = call(
+        "tab.new", space=space_id, name=plan["name"], argv=first["argv"], folder=first["cwd"]
+    )
+    tab, pane = result["tab"], result["pane"]
+
+    def split(node, anchor):
+        children = node.get("children", [])
+        if not children:
+            return
+        anchors = [anchor]
+        direction = "right" if node.get("type") == "row" else "down"
+        for child in children[1:]:
+            child_spec = spec(child)
+            reply = call(
+                "pane.split",
+                pane=anchors[-1],
+                direction=direction,
+                argv=child_spec["argv"],
+                folder=child_spec["cwd"],
+            )
+            anchors.append(reply["pane"])
+        for child, child_anchor in zip(children, anchors, strict=True):
+            split(child, child_anchor)
+
+    split(plan["tree"], pane)
+    return {"tab": tab, "pane": pane, "name": plan["name"]}

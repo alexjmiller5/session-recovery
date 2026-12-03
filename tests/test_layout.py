@@ -1,0 +1,47 @@
+import pytest
+
+from session_recovery.layout import plan_layout
+
+SID = "00000000-0000-4000-8000-000000000001"
+
+
+def fixture():
+    return {
+        "doc.get": {
+            "value": {
+                "spaces": [
+                    {
+                        "tabs": [
+                            {
+                                "id": "old-tab",
+                                "name": "Saved Work",
+                                "root": {"id": "leaf", "content": {"terminal": "old-terminal"}},
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        "sessions": [
+            {
+                "terminal": "old-terminal",
+                "labels": {"session.agent": "codex", "session.id": SID, "session.cwd": "/old/home"},
+            }
+        ],
+    }
+
+
+def test_layout_rebuilds_exact_native_identity_without_saved_shell_commands(tmp_path):
+    document = fixture()
+    document["sessions"][0]["labels"]["argv"] = "dangerous captured command"
+    plan = plan_layout(document, "old-tab", tmp_path, {"/old/home": str(tmp_path)})
+    assert plan["name"] == "Saved Work"
+    assert plan["records"]["old-terminal"]["argv"] == ["codex", "resume", SID]
+    assert plan["records"]["old-terminal"]["cwd"] == str(tmp_path)
+
+
+def test_layout_refuses_missing_identity_before_creating_tabs(tmp_path):
+    document = fixture()
+    document["sessions"][0]["labels"]["session.id"] = "not-an-id"
+    with pytest.raises(ValueError):
+        plan_layout(document, "old-tab", tmp_path, {"/old/home": str(tmp_path)})

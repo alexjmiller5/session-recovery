@@ -90,7 +90,10 @@ def core_snapshot(config):
             live.append(f"{config.machine}/{labels.get('session.agent')}/{labels['session.id']}")
     # Keep semantic labels and document only, not runtime process/environment records.
     result["sessions"] = [
-        {k: v for k, v in x.get("labels", {}).items() if k.startswith("session.")}
+        {
+            "terminal": x["address"],
+            "labels": {k: v for k, v in x.get("labels", {}).items() if k.startswith("session.")},
+        }
         for x in result["terminal.list"].get("terminals", [])
     ]
     del result["terminal.list"]

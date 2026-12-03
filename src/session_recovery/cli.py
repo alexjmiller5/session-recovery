@@ -11,6 +11,7 @@ import httpx
 from .backup import backup, recover_state, state_lock
 from .config import Config, config_path
 from .credentials import enroll, receive
+from .layout import plan_layout, reopen_layout
 from .maintenance import check, drill, maintenance
 from .registry import Registry, atomic_json
 from .restic import Restic
@@ -39,6 +40,13 @@ def main():
     imp.add_argument("bundle", type=Path)
     imp.add_argument("--home", type=Path, default=Path.home())
     imp.add_argument("--map", action="append", default=[], metavar="OLD=NEW")
+    layout = sub.add_parser("layout", help="Preview or explicitly recreate one native Herdr tab")
+    layout.add_argument("snapshot", type=Path)
+    layout.add_argument("--tab", required=True)
+    layout.add_argument("--space")
+    layout.add_argument("--home", type=Path, default=Path.home())
+    layout.add_argument("--map", action="append", default=[])
+    layout.add_argument("--apply", action="store_true")
     for name in ["finish", "pin", "release"]:
         action = sub.add_parser(name)
         action.add_argument("key", nargs="?")
@@ -96,6 +104,15 @@ def main():
                 result = import_bundle(
                     args.bundle, args.home, dict(x.split("=", 1) for x in args.map)
                 )
+            elif args.command == "layout":
+                document = json.loads((args.snapshot / "herdr.json").read_text())
+                mappings = dict(x.split("=", 1) for x in args.map)
+                if args.apply:
+                    if not args.space:
+                        raise ValueError("Select an explicit target space")
+                    result = reopen_layout(document, args.tab, args.space, args.home, mappings)
+                else:
+                    result = plan_layout(document, args.tab, args.home, mappings)
             elif args.command in {"pin", "finish", "release"}:
                 key = args.key or f"{config.machine}/{args.agent}/{args.session}"
                 with state_lock(config):
