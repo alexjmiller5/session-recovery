@@ -79,8 +79,8 @@ def collect_workspaces(config, sessions):
                         continue
                 verify_workspace(target)
                 index[identifier] = {"root": root, "bundle": relative}
-        except (OSError, ValueError, subprocess.SubprocessError):
-            errors.append(f"Workspace capture failed: {root}")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            errors.append(f"Workspace capture failed: {root} ({type(exc).__name__})")
     atomic_json(index_path, index)
     return index, errors
 

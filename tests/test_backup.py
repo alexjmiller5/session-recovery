@@ -139,3 +139,29 @@ def test_offsite_recovery_repairs_damaged_workspace_cache(configured, tmp_path):
     recover_state(c)
     index = json.loads((c.state_dir / "workspaces.json").read_text())
     assert verify_workspace(c.state_dir / next(iter(index.values()))["bundle"])["files"]
+
+
+def test_blocked_git_cannot_prevent_offsite_native_backup(configured, tmp_path, monkeypatch):
+    import sys
+
+    from session_recovery import workspace
+
+    c, _ = configured
+    source = write_session(c)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows[0]["payload"]["cwd"] = str(tmp_path / "unavailable-cwd")
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    root = tmp_path / "working-project"
+    root.mkdir()
+    c.workspace_roots = [root]
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    git = tools / "git"
+    git.write_text("#!" + sys.executable + "\nimport time\ntime.sleep(2)\n")
+    git.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tools) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(workspace, "GIT_TIMEOUT", 0.05, raising=False)
+    result = backup(c)
+    assert result["snapshot_id"]
+    assert result["coverage_complete"] is False
+    assert any("Workspace capture failed" in e for e in result["errors"])

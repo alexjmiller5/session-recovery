@@ -10,6 +10,8 @@ from pathlib import Path
 from .registry import atomic_json
 from .safety import credential_path
 
+GIT_TIMEOUT = 10
+
 EXCLUDED_DIRS = {
     ".git",
     "node_modules",
@@ -65,11 +67,13 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
             ],
             capture_output=True,
             check=True,
+            timeout=GIT_TIMEOUT,
         )
         staged = subprocess.run(
             ["git", "-C", str(root), "diff", "--cached", "--no-renames", "--name-only", "-z"],
             capture_output=True,
             check=True,
+            timeout=GIT_TIMEOUT,
         )
         candidates = [
             Path(os.fsdecode(p)) for p in (status.stdout + staged.stdout).split(b"\0") if p
@@ -79,6 +83,7 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
             capture_output=True,
             text=True,
             check=False,
+            timeout=GIT_TIMEOUT,
         )
         result["head"] = head.stdout.strip() if not head.returncode else None
     for relative in sorted(set(candidates), key=str):
