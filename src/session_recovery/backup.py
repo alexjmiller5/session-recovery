@@ -29,7 +29,11 @@ def collect_workspaces(config, sessions):
     for directory in config.workspace_search_roots:
         try:
             for child in directory.iterdir():
-                if child.is_dir() and not child.is_symlink() and (child / ".git").exists():
+                if (
+                    child.is_dir()
+                    and not child.is_symlink()
+                    and ((child / ".git").is_file() or (child / ".git/HEAD").is_file())
+                ):
                     roots.setdefault(str(child), False)
         except OSError:
             errors.append(f"Workspace search root unavailable: {directory}")

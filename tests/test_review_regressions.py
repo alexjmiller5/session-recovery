@@ -212,3 +212,15 @@ def test_native_child_symlink_keeps_its_content_without_becoming_a_session(tmp_p
     assert errors == []
     manifest = verify_bundle(capture(c, sessions[0]))
     assert any(f["source"] == str(child) for f in manifest["files"])
+
+
+def test_search_root_does_not_treat_empty_git_remnants_as_a_repository(tmp_path):
+    from session_recovery.backup import collect_workspaces
+
+    c = fixture_config(tmp_path)
+    projects = tmp_path / "projects"
+    (projects / "old-folder/.git").mkdir(parents=True)
+    c.workspace_search_roots = [projects]
+    index, errors = collect_workspaces(c, [])
+    assert index == {}
+    assert errors == []
