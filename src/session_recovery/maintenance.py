@@ -1,0 +1,69 @@
+import json
+import tempfile
+import time
+from pathlib import Path
+
+from .backup import backup
+from .capture import verify_bundle
+from .registry import atomic_json
+from .restic import Restic
+
+
+def verification(config, kind):
+    path = config.state_dir / "verification.json"
+    value = json.loads(path.read_text()) if path.exists() else {}
+    value[kind] = time.time()
+    atomic_json(path, value)
+
+
+def check(config):
+    Restic(config).run(["check", "--read-data-subset=5%"])
+    verification(config, "checked_at")
+    return {"integrity": "passed"}
+
+
+def drill(config):
+    with tempfile.TemporaryDirectory(dir=config.state_dir) as temporary:
+        root = Path(temporary)
+        Restic(config).run(["restore", "latest", "--target", str(root)])
+        registry = json.loads((root / "registry.json").read_text())
+        for entry in registry.values():
+            source = root / entry["bundle"]
+            if not source.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Unsafe restored bundle path")
+            verify_bundle(source)
+    verification(config, "restored_at")
+    return {"archive_restore": "passed", "sessions": len(registry)}
+
+
+def maintenance(config, apply=False):
+    if apply and not config.pruning_enabled:
+        raise ValueError("Pruning is disabled")
+    path = config.state_dir / "verification.json"
+    evidence = json.loads(path.read_text()) if path.exists() else {}
+    if apply and (
+        time.time() - evidence.get("restored_at", 0) > 32 * 86400
+        or time.time() - evidence.get("checked_at", 0) > 8 * 86400
+    ):
+        raise ValueError("Recent restore and integrity verification required")
+    args = [
+        "forget",
+        "--tag",
+        "session-recovery",
+        "--keep-within",
+        "1d",
+        "--keep-hourly",
+        "168",
+        "--keep-daily",
+        "90",
+        "--group-by",
+        "host,paths",
+    ]
+    if not apply:
+        return {"apply": False, "restic_args": args + ["--dry-run"]}
+    fresh = backup(config)
+    if not fresh["coverage_complete"]:
+        raise ValueError("Incomplete fresh discovery blocks maintenance")
+    Restic(config).run(args + ["--prune"])
+    check(config)
+    return {"pruned": True}

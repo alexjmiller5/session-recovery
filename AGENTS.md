@@ -1,0 +1,7 @@
+# Session Recovery
+
+Generic Python CLI for native coding agent recovery. Restic owns encryption, deduplication and storage. Local collectors preserve native conversation bundles and task protection. Package and Home Manager module own installation and scheduling. No analytics.
+
+Python is used for streaming JSON and consistent SQLite backup APIs. Go is the runner-up; avoiding another SQLite integration is useful for this workload. No provider or secret-store knowledge belongs in product code. Operator provisioning belongs in scripts. Resources and credentials belong exclusively to this project; consumers use supported APIs.
+
+Use uv, pytest and Ruff. Tests first. Run just test and just check. State/config are user data in XDG directories, never the repository. Keep public code and fixtures free of personal paths, data and identifiers. Never delete protected bundles because their source disappeared. Native imports must not overwrite newer destination sessions. Never execute stored resume commands or restore authentication stores. Do not enable automatic pruning without verified restore evidence.

@@ -1,0 +1,35 @@
+import json
+import os
+import subprocess
+
+from .tasks import command_value
+
+
+class Restic:
+    def __init__(self, config):
+        self.config = config
+
+    def run(self, args, cwd=None):
+        env = dict(os.environ)
+        for name, argv in self.config.environment_commands.items():
+            if not name.replace("_", "").isalnum() or not name.isupper():
+                raise ValueError("Invalid credential environment name")
+            env[name] = command_value(argv)
+        env["RESTIC_REPOSITORY"] = self.config.repository
+        env["RESTIC_CACHE_DIR"] = str(self.config.state_dir / "restic-cache")
+        p = subprocess.run(
+            [self.config.restic, *args],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=3600,
+            check=False,
+        )
+        if p.returncode:
+            # Child stderr can contain provider data; never include credentials in logs.
+            raise ValueError(f"Restic {args[0]} failed with exit {p.returncode}")
+        return p.stdout
+
+    def snapshots(self):
+        return json.loads(self.run(["snapshots", "--json"])) or []

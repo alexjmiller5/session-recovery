@@ -1,0 +1,204 @@
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import httpx
+
+from .capture import capture, discover, verify_bundle
+from .registry import Registry, atomic_json, eligible
+from .restic import Restic
+from .tasks import read_tasks, reconcile
+
+
+@contextmanager
+def state_lock(config):
+    config.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (config.state_dir / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def core_snapshot(config):
+    if not config.herdr_command:
+        return {}, []
+    result = {}
+    for method, params in [("doc.get", {"name": "herdr-app"}), ("terminal.list", {})]:
+        request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        p = subprocess.run(
+            config.herdr_command,
+            input=json.dumps(request) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        reply = json.loads(p.stdout)
+        if reply.get("error"):
+            raise ValueError("Native Herdr inventory unavailable")
+        result[method] = reply["result"]
+    live = []
+    for terminal in result["terminal.list"].get("terminals", []):
+        labels = terminal.get("labels", {})
+        if terminal.get("state", "live") == "live" and labels.get("session.id"):
+            live.append(f"{config.machine}/{labels.get('session.agent')}/{labels['session.id']}")
+    # Keep semantic labels and document only, not runtime process/environment records.
+    result["sessions"] = [
+        {k: v for k, v in x.get("labels", {}).items() if k.startswith("session.")}
+        for x in result["terminal.list"].get("terminals", [])
+    ]
+    del result["terminal.list"]
+    for source, name in [
+        (config.home / ".local/state/herdr-native/archive.json", "archive"),
+        (config.home / ".config/herdr/session.json", "legacy"),
+    ]:
+        if source.exists():
+            result[name] = json.loads(source.read_text())
+    return result, live
+
+
+def backup(config, baseline=False):
+    with state_lock(config):
+        return _backup(config, baseline)
+
+
+def _backup(config, baseline):
+    restic = Restic(config)
+    registry_path = config.state_dir / "registry.json"
+    if not registry_path.exists() and restic.snapshots():
+        raise ValueError("Existing repository without local registry: run recover-state first")
+    registry = Registry(registry_path)
+    sessions, errors = discover(config)
+    for session in sessions:
+        key = session.key(config.machine)
+        registry.observe(key, session.activity)
+    try:
+        task_state = reconcile(registry, read_tasks(config))
+        errors.extend(task_state["errors"])
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        sqlite3.Error,
+        subprocess.SubprocessError,
+        httpx.HTTPError,
+    ) as exc:
+        task_state = {"missing": [], "errors": [type(exc).__name__]}
+        errors.append("Task inventory unavailable; existing protection retained")
+    try:
+        herdr, live = core_snapshot(config)
+        for key, entry in registry.sessions.items():
+            entry["live"] = key in live
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        herdr = {}
+        errors.append("Native Herdr inventory unavailable; previous live protection retained")
+    for session in sessions:
+        key = session.key(config.machine)
+        try:
+            bundle = capture(config, session)
+            registry.sessions[key]["bundle"] = str(bundle.relative_to(config.state_dir))
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            sqlite3.Error,
+            subprocess.SubprocessError,
+            httpx.HTTPError,
+        ) as exc:
+            errors.append(f"{key}: {exc}")
+    now = time.time()
+    status_path = config.state_dir / "status.json"
+    old_status = json.loads(status_path.read_text()) if status_path.exists() else {}
+    baseline_until = max(old_status.get("baseline_until", 0), now + 90 * 86400 if baseline else 0)
+    registry.save()
+    snapshot = config.state_dir / "snapshot"
+    # Only this owned materialized view is rebuilt; original/immutable bundles remain.
+    if snapshot.exists():
+        shutil.rmtree(snapshot)
+    snapshot.mkdir(mode=0o700)
+    (snapshot / "bundles").mkdir(mode=0o700)
+    selected = {}
+    for key, entry in registry.sessions.items():
+        if (
+            eligible(entry, now, config.recent_days, config.release_days)
+            and now > baseline_until
+            and not errors
+        ):
+            continue
+        if not entry.get("bundle"):
+            errors.append(f"{key}: no recoverable bundle")
+            continue
+        source = config.state_dir / entry["bundle"]
+        try:
+            verify_bundle(source)
+        except (OSError, ValueError):
+            # Loss of a cached bundle must not convert permanent protection into expiry.
+            raise ValueError(
+                "Protected bundle unavailable; run recover-state before backup"
+            ) from None
+        identifier = hashlib.sha256(key.encode()).hexdigest()
+        target = snapshot / "bundles" / identifier
+        shutil.copytree(source, target, copy_function=os.link)
+        selected[key] = {**entry, "bundle": f"bundles/{identifier}"}
+    atomic_json(snapshot / "registry.json", selected)
+    atomic_json(snapshot / "herdr.json", herdr)
+    coverage = {
+        "missing_task_sessions": task_state["missing"],
+        "errors": errors,
+        "complete": not errors and not task_state["missing"],
+        "baseline_until": baseline_until,
+    }
+    atomic_json(snapshot / "coverage.json", coverage)
+    output = restic.run(
+        ["backup", "--json", "--host", config.machine, "--tag", "session-recovery", "."],
+        cwd=snapshot,
+    )
+    summaries = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    summary = next((x for x in reversed(summaries) if x.get("message_type") == "summary"), {})
+    if not summary.get("snapshot_id"):
+        raise ValueError("Restic did not return a committed snapshot")
+    status = {
+        **coverage,
+        "snapshot_id": summary["snapshot_id"],
+        "last_success": now,
+        "coverage_complete": coverage["complete"],
+        "protected": len(selected),
+    }
+    atomic_json(status_path, status)
+    if config.heartbeat_command and coverage["complete"]:
+        subprocess.run(config.heartbeat_command, check=True, capture_output=True, timeout=30)
+    return status
+
+
+def recover_state(config, snapshot="latest"):
+    with state_lock(config), tempfile.TemporaryDirectory(dir=config.state_dir) as temporary:
+        root = Path(temporary)
+        Restic(config).run(["restore", snapshot, "--target", str(root)])
+        entries = json.loads((root / "registry.json").read_text())
+        current = Registry(config.state_dir / "registry.json")
+        for key, entry in entries.items():
+            source = root / entry["bundle"]
+            if not source.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Invalid recovery bundle path")
+            verify_bundle(source)
+            identifier = hashlib.sha256(key.encode()).hexdigest()
+            target = config.state_dir / "recovered" / identifier
+            target.parent.mkdir(exist_ok=True, mode=0o700)
+            if not target.exists():
+                shutil.copytree(source, target)
+            entry["bundle"] = str(target.relative_to(config.state_dir))
+            current.sessions.setdefault(key, entry)
+        current.save()
+        coverage = json.loads((root / "coverage.json").read_text())
+        atomic_json(
+            config.state_dir / "status.json",
+            {"baseline_until": coverage.get("baseline_until", 0)},
+        )
+    return {"recovered": len(entries)}

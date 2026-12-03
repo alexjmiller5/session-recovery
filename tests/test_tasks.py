@@ -1,0 +1,53 @@
+import pytest
+
+from session_recovery.registry import Registry
+from session_recovery.tasks import parse_resume, reconcile
+
+SID = "00000000-0000-4000-8000-000000000001"
+
+
+def test_commands_are_parsed_as_data_without_execution(tmp_path):
+    assert parse_resume(f"cd ~ && codex resume {SID}") == [("codex", SID)]
+    assert parse_resume(f"cd /workspace && claude --resume {SID}") == [("claude", SID)]
+    assert parse_resume(f"pi --session /sessions/2026_{SID}.jsonl") == [("pi", SID)]
+    for command in [
+        f"codex resume {SID}; touch /tmp/unwanted",
+        f"codex resume $(echo {SID})",
+        f"echo codex resume {SID}",
+    ]:
+        with pytest.raises(ValueError):
+            parse_resume(command)
+
+
+def test_deleted_or_missing_task_does_not_release(tmp_path):
+    r = Registry(tmp_path / "r.json")
+    key = f"machine/codex/{SID}"
+    r.observe(key, 0)
+    reconcile(r, [{"id": "task", "status": "Completed", "agent_sessions": f"codex resume {SID}"}])
+    reconcile(r, [])
+    assert r.sessions[key]["tasks"]["task"]["released_at"] is None
+    reconcile(
+        r, [{"id": "task", "status": "Completed", "deleted_at": "date", "agent_sessions": ""}]
+    )
+    assert r.sessions[key]["tasks"]["task"]["released_at"] is None
+
+
+def test_pagination_follows_cursor_even_for_short_pages(tmp_path, monkeypatch):
+    import httpx
+
+    from session_recovery import tasks
+    from session_recovery.config import Config
+
+    replies = iter(
+        [{"rows": [{"id": "a"}], "next_cursor": "a"}, {"rows": [{"id": "b"}], "next_cursor": None}]
+    )
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=next(replies)))
+    original = httpx.Client
+    monkeypatch.setattr(tasks.httpx, "Client", lambda **kw: original(transport=transport, **kw))
+    c = Config(
+        machine="test",
+        repository="local",
+        tasks_url="https://example.test",
+        tasks_token_command=["/usr/bin/printf", "test-credential"],
+    )
+    assert tasks.read_tasks(c) == [{"id": "a"}, {"id": "b"}]

@@ -1,0 +1,126 @@
+import argparse
+import json
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+from .backup import backup, recover_state, state_lock
+from .config import Config, config_path
+from .maintenance import check, drill, maintenance
+from .registry import Registry, atomic_json
+from .restic import Restic
+from .restore import import_bundle
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Encrypted offsite native agent recovery")
+    parser.add_argument("--config", type=Path, default=config_path())
+    sub = parser.add_subparsers(dest="command", required=True)
+    conf = sub.add_parser("config")
+    conf.add_argument(
+        "--stdin", action="store_true", help="Validate and save JSON user configuration"
+    )
+    sub.add_parser("init", help="Initialize an empty encrypted repository")
+    sub.add_parser("status")
+    sub.add_parser("list")
+    snap = sub.add_parser("backup")
+    snap.add_argument("--baseline", action="store_true")
+    recover = sub.add_parser("recover-state", help="Recover local protection state from offsite")
+    recover.add_argument("--snapshot", default="latest")
+    restore = sub.add_parser("restore", help="Restore only to a new staging directory")
+    restore.add_argument("destination", type=Path)
+    restore.add_argument("--snapshot", default="latest")
+    imp = sub.add_parser("import", help="Explicitly import a staged native conversation")
+    imp.add_argument("bundle", type=Path)
+    imp.add_argument("--home", type=Path, default=Path.home())
+    imp.add_argument("--map", action="append", default=[], metavar="OLD=NEW")
+    for name in ["finish", "pin", "release"]:
+        action = sub.add_parser(name)
+        action.add_argument("key", nargs="?")
+        action.add_argument("--agent", choices=["codex", "claude", "pi"])
+        action.add_argument("--session")
+        if name == "pin":
+            action.add_argument("--off", action="store_true")
+        if name == "release":
+            action.add_argument("--task", required=True)
+            action.add_argument(
+                "--yes",
+                action="store_true",
+                required=True,
+                help="Explicitly authorize eventual removal of this task association",
+            )
+    sub.add_parser("check")
+    sub.add_parser("drill")
+    maint = sub.add_parser("maintenance")
+    maint.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    try:
+        if args.command == "config" and args.stdin:
+            config = Config.model_validate_json(sys.stdin.read())
+            atomic_json(args.config, config.model_dump(mode="json"))
+            result = {"configured": True}
+        else:
+            config = Config.load(args.config)
+            if args.command == "config":
+                result = config.model_dump(mode="json")
+            elif args.command == "init":
+                Restic(config).run(["init", "--json"])
+                result = {"initialized": True}
+            elif args.command == "backup":
+                result = backup(config, args.baseline)
+            elif args.command == "recover-state":
+                result = recover_state(config, args.snapshot)
+            elif args.command == "restore":
+                if args.destination.exists():
+                    raise ValueError("Restore destination must not already exist")
+                Restic(config).run(["restore", args.snapshot, "--target", str(args.destination)])
+                result = {"staging": str(args.destination)}
+            elif args.command == "import":
+                result = import_bundle(
+                    args.bundle, args.home, dict(x.split("=", 1) for x in args.map)
+                )
+            elif args.command in {"pin", "finish", "release"}:
+                key = args.key or f"{config.machine}/{args.agent}/{args.session}"
+                with state_lock(config):
+                    registry = Registry(config.state_dir / "registry.json")
+                    if key not in registry.sessions:
+                        raise ValueError("Unknown session identity; run backup first")
+                    if args.command == "pin":
+                        registry.pin(key, not args.off)
+                    elif args.command == "finish":
+                        registry.finish(key, time.time())
+                    else:
+                        registry.release(key, args.task, time.time())
+                    registry.save()
+                result = {"session": key, "action": args.command}
+            elif args.command == "check":
+                result = check(config)
+            elif args.command == "drill":
+                result = drill(config)
+            elif args.command == "maintenance":
+                result = maintenance(config, args.apply)
+            elif args.command == "list":
+                result = Registry(config.state_dir / "registry.json").sessions
+            else:
+                path = config.state_dir / "status.json"
+                result = json.loads(path.read_text()) if path.exists() else {"last_success": None}
+        print(json.dumps(result, indent=2))
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        sqlite3.Error,
+        subprocess.SubprocessError,
+        httpx.HTTPError,
+    ) as exc:
+        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

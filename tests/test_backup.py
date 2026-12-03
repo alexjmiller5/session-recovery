@@ -1,0 +1,70 @@
+import json
+import os
+
+import pytest
+from test_capture import fixture_config, write_session
+
+from session_recovery.backup import backup, recover_state
+from session_recovery.restic import Restic
+
+
+@pytest.fixture
+def configured(tmp_path, monkeypatch):
+    monkeypatch.setenv("RESTIC_PASSWORD", "test-password-not-a-credential")
+    c = fixture_config(tmp_path)
+    c.restic = os.environ.get("TEST_RESTIC", "restic")
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text("[]")
+    c.tasks_command = ["/bin/cat", str(tasks)]
+    Restic(c).run(["init", "--json"])
+    return c, tasks
+
+
+def test_encrypted_restore_and_disappeared_source_carry_forward(configured, tmp_path):
+    c, tasks = configured
+    source = write_session(c)
+    sid = source.stem
+    tasks.write_text(
+        json.dumps([{"id": "task", "status": "Completed", "agent_sessions": f"codex resume {sid}"}])
+    )
+    first = backup(c)
+    assert first["snapshot_id"]
+    source.unlink()
+    second = backup(c)
+    assert second["protected"] == 1
+    assert first["snapshot_id"] != second["snapshot_id"]
+    destination = tmp_path / "restored"
+    Restic(c).run(["restore", second["snapshot_id"], "--target", str(destination)])
+    registry = json.loads((destination / "registry.json").read_text())
+    assert registry[f"test/codex/{sid}"]["tasks"]["task"]["released_at"] is None
+    assert list(destination.glob("bundles/*/manifest.json"))
+
+
+def test_failed_task_query_preserves_backup_and_blocks_cleanup(configured):
+    c, _tasks = configured
+    write_session(c)
+    backup(c)
+    c.tasks_command = ["/usr/bin/false"]
+    result = backup(c)
+    assert result["snapshot_id"]
+    assert result["coverage_complete"] is False
+    assert result["errors"]
+
+
+def test_missing_registry_refuses_to_replace_existing_repository(configured):
+    c, _ = configured
+    write_session(c)
+    backup(c)
+    (c.state_dir / "registry.json").unlink()
+    with pytest.raises(ValueError, match="recover-state"):
+        backup(c)
+
+
+def test_recover_state_uses_offsite_bundles(configured, tmp_path):
+    c, _ = configured
+    write_session(c)
+    backup(c)
+    c.state_dir = tmp_path / "replacement-state"
+    recover_state(c)
+    result = backup(c)
+    assert result["protected"] == 1

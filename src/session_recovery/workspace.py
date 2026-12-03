@@ -1,0 +1,104 @@
+"""Capture unfinished working files without dependency trees or auth stores."""
+
+import hashlib
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from .registry import atomic_json
+
+EXCLUDED_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".build",
+    "DerivedData",
+    ".wrangler",
+    "Pods",
+    ".svelte-kit",
+    ".next",
+}
+EXCLUDED_FILES = {
+    "auth.json",
+    ".credentials.json",
+    "credentials.json",
+    "keychain.db",
+    "id_rsa",
+    "id_ed25519",
+}
+
+
+def excluded(path):
+    return (
+        bool(set(path.parts) & EXCLUDED_DIRS)
+        or path.name in EXCLUDED_FILES
+        or (path.name.startswith(".env") and path.name not in {".env.tpl", ".env.example"})
+        or path.suffix.lower() in {".pem", ".p12", ".pfx", ".key", ".keychain-db"}
+    )
+
+
+def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False):
+    root = root.resolve()
+    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+    files = destination / "files"
+    files.mkdir(exist_ok=True, mode=0o700)
+    result = {"root": str(root), "files": [], "deleted": [], "excluded": [], "errors": []}
+    if artifacts:
+        candidates = [p.relative_to(root) for p in root.rglob("*") if p.is_file()]
+    else:
+        status = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "ls-files",
+                "--modified",
+                "--deleted",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        candidates = [Path(os.fsdecode(p)) for p in status.stdout.split(b"\0") if p]
+        head = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        result["head"] = head.stdout.strip() if not head.returncode else None
+    for relative in dict.fromkeys(candidates):
+        source = root / relative
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("Unsafe workspace path")
+        if excluded(relative):
+            result["excluded"].append(str(relative))
+            continue
+        if not source.exists():
+            result["deleted"].append(str(relative))
+            continue
+        if (
+            source.is_symlink()
+            or not source.resolve().is_relative_to(root)
+            or source.stat().st_size > limit
+        ):
+            result["errors"].append(str(relative))
+            continue
+        before = source.stat()
+        target = files / relative
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        shutil.copyfile(source, target)
+        os.chmod(target, 0o600)
+        after = source.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            result["errors"].append(str(relative))
+        with target.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        result["files"].append({"path": str(relative), "sha256": digest})
+    atomic_json(destination / "workspace.json", result)
+    return result

@@ -1,0 +1,41 @@
+import os
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def config_path():
+    return (
+        Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+        / "session-recovery/config.json"
+    )
+
+
+class Config(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    state_dir: Path = Field(
+        default_factory=lambda: (
+            Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+            / "session-recovery"
+        )
+    )
+    home: Path = Field(default_factory=Path.home)
+    repository: str
+    environment_commands: dict[str, list[str]] = {}
+    tasks_command: list[str] = []
+    tasks_url: str | None = None
+    tasks_token_command: list[str] = []
+    herdr_command: list[str] = ["hc", "connect"]
+    workspace_roots: list[Path] = []
+    artifact_roots: list[Path] = []
+    max_file_bytes: int = Field(default=128 * 1024 * 1024, gt=0)
+    recent_days: int = Field(default=30, ge=1)
+    release_days: int = Field(default=90, ge=90)
+    restic: str = "restic"
+    heartbeat_command: list[str] = []
+    pruning_enabled: bool = False
+
+    @classmethod
+    def load(cls, path=None):
+        return cls.model_validate_json((path or config_path()).read_text())
