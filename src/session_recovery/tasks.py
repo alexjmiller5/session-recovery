@@ -18,6 +18,11 @@ UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 def parse_resume(text):
     result = []
     for line in text.splitlines():
+        line = line.strip()
+        if line.startswith(("https://", "http://")):
+            continue
+        line = re.sub(r"^[^;&$`]*:\s*(?=(?:cd|codex|claude|pi)\s)", "", line)
+        line = re.sub(r"\s+\([^()\n]*\)\s*$", "", line)
         if not line.strip():
             continue
         if any(token in line for token in ("$", "`", ";", "|", "\x00", "\r")):
@@ -31,11 +36,12 @@ def parse_resume(text):
         if (agent, flag) not in {("codex", "resume"), ("claude", "--resume"), ("pi", "--session")}:
             raise ValueError("Unsupported resume command")
         match = UUID.search(target) if agent == "pi" else UUID.fullmatch(target)
-        if not match:
+        legacy = agent == "claude" and re.fullmatch(r"[A-Za-z0-9]{20,64}", target)
+        if not match and not legacy:
             raise ValueError("Resume identity is not an exact native UUID")
         if args[3:] and not (len(args) == 5 and args[3] in {"-C", "--cd"}):
             raise ValueError("Unsupported resume arguments")
-        result.append((agent, str(uuid.UUID(match.group()))))
+        result.append((agent, str(uuid.UUID(match.group())) if match else target))
     return result
 
 
@@ -88,10 +94,15 @@ def read_tasks(config):
 
 
 def reconcile(registry, tasks):
-    missing, errors = [], []
+    missing, errors, external = [], [], []
     for task in tasks:
         if task.get("deleted_at") or not task.get("agent_sessions"):
             continue
+        external.extend(
+            {"task_id": task["id"], "url": line.strip()}
+            for line in task["agent_sessions"].splitlines()
+            if line.strip().startswith(("https://", "http://"))
+        )
         try:
             refs = parse_resume(task["agent_sessions"])
         except ValueError as exc:
@@ -111,4 +122,4 @@ def reconcile(registry, tasks):
                     and datetime.fromisoformat(task["hub_at"]).timestamp() > released
                 ):
                     protection["released_at"] = None
-    return {"missing": missing, "errors": errors}
+    return {"missing": missing, "errors": errors, "external_refs": external}

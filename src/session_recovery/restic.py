@@ -10,6 +10,11 @@ class Restic:
         self.config = config
 
     def run(self, args, cwd=None):
+        operation = args[0]
+        if self.config.read_only:
+            if operation not in {"restore", "snapshots", "ls", "cat", "dump"}:
+                raise ValueError("Read-only repository mode refuses mutations")
+            args = ["--no-lock", *args]
         env = dict(os.environ)
         for name, argv in self.config.environment_commands.items():
             if not name.replace("_", "").isalnum() or not name.isupper():
@@ -29,7 +34,7 @@ class Restic:
         )
         if p.returncode:
             # Child stderr can contain provider data; never include credentials in logs.
-            raise ValueError(f"Restic {args[0]} failed with exit {p.returncode}")
+            raise ValueError(f"Restic {operation} failed with exit {p.returncode}")
         return p.stdout
 
     def snapshots(self):

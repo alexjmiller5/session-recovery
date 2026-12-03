@@ -87,3 +87,16 @@ def test_completed_task_updated_after_release_is_protected_again(tmp_path):
         ],
     )
     assert r.sessions[key]["tasks"]["task"]["released_at"] is None
+
+
+def test_legacy_labels_and_human_annotations_preserve_task_protection():
+    assert parse_resume(f"Agent: cd /workspace && codex resume {SID} (workstation)") == [
+        ("codex", SID)
+    ]
+    assert parse_resume(f"Privacy review: cd /workspace && claude --resume {SID}") == [
+        ("claude", SID)
+    ]
+    assert parse_resume("https://example.test/cloud-conversation") == []
+    assert parse_resume("claude --resume abcdefghijklmnopqrstuv") == [
+        ("claude", "abcdefghijklmnopqrstuv")
+    ]

@@ -167,3 +167,34 @@ def test_live_pi_file_identity_protects_native_uuid(tmp_path, monkeypatch):
 
     monkeypatch.setattr("session_recovery.backup.subprocess.run", run)
     assert core_snapshot(c)[1] == [f"test/pi/{source.stem}"]
+
+
+def test_slow_workspace_probe_does_not_abort_native_backup(tmp_path, monkeypatch):
+    from session_recovery.backup import collect_workspaces
+    from session_recovery.capture import Session
+
+    c = fixture_config(tmp_path)
+    root = tmp_path / "repo"
+    root.mkdir()
+
+    def slow(*args, **kw):
+        raise subprocess.TimeoutExpired(args[0], 10)
+
+    monkeypatch.setattr("session_recovery.backup.subprocess.run", slow)
+    _, errors = collect_workspaces(c, [Session("codex", "id", root / "session", str(root), 0)])
+    assert errors
+
+
+def test_search_root_captures_work_even_when_sessions_start_in_home(tmp_path):
+    from session_recovery.backup import collect_workspaces
+
+    c = fixture_config(tmp_path)
+    parent = tmp_path / "projects"
+    repo = parent / "new-project"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    (repo / "work.txt").write_text("unfinished")
+    c.workspace_search_roots = [parent]
+    index, errors = collect_workspaces(c, [])
+    assert not errors
+    assert next(iter(index.values()))["root"] == str(repo)

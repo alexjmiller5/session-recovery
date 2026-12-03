@@ -25,18 +25,29 @@ def collect_workspaces(config, sessions):
     index = json.loads(index_path.read_text()) if index_path.exists() else {}
     roots = {str(p): False for p in config.workspace_roots}
     roots.update({str(p): True for p in config.artifact_roots})
+    errors = []
+    for directory in config.workspace_search_roots:
+        try:
+            for child in directory.iterdir():
+                if child.is_dir() and not child.is_symlink() and (child / ".git").exists():
+                    roots.setdefault(str(child), False)
+        except OSError:
+            errors.append(f"Workspace search root unavailable: {directory}")
     for cwd in {s.cwd for s in sessions if s.cwd}:
         if Path(cwd).is_dir():
-            result = subprocess.run(
-                ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
+            try:
+                result = subprocess.run(
+                    ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                errors.append(f"Workspace probe unavailable: {cwd}")
+                continue
             if result.returncode == 0:
                 roots.setdefault(result.stdout.strip(), False)
-    errors = []
     for root, artifacts in roots.items():
         source = Path(root)
         identifier = hashlib.sha256(root.encode()).hexdigest()
@@ -48,7 +59,7 @@ def collect_workspaces(config, sessions):
         try:
             result = capture_workspace(source, target, config.max_file_bytes, artifacts)
             if result["errors"]:
-                errors.append(f"Workspace incomplete: {root}")
+                errors.append(f"Workspace incomplete: {root}: {result['errors'][:5]}")
             else:
                 previous = index.get(identifier)
                 if previous:
@@ -247,6 +258,7 @@ def _backup(config, baseline):
         "errors": errors,
         "complete": not errors,
         "task_coverage_scope": "local native inventory; unresolved links require cross-host audit",
+        "external_session_refs": task_state.get("external_refs", []),
         "baseline_until": baseline_until,
     }
     atomic_json(snapshot / "coverage.json", coverage)

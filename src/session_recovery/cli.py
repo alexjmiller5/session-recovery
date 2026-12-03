@@ -21,6 +21,12 @@ from .restore import import_bundle, verify_snapshot
 def main():
     parser = argparse.ArgumentParser(description="Encrypted offsite native agent recovery")
     parser.add_argument("--config", type=Path, default=config_path())
+    parser.add_argument("--repository", help="Temporary recovery repository override")
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Use read-only recovery access without remote locks",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     conf = sub.add_parser("config")
     conf.add_argument(
@@ -87,6 +93,10 @@ def main():
             result = {"configured": True}
         else:
             config = Config.load(args.config)
+            if args.repository:
+                config.repository = args.repository
+            if args.read_only:
+                config.read_only = True
             if args.command == "config":
                 result = config.model_dump(mode="json")
             elif args.command == "init":

@@ -51,7 +51,9 @@ class Session:
 def json_lines(path):
     process = None
     if path.suffix == ".zst":
-        process = subprocess.Popen(["zstd", "-dc", str(path)], stdout=subprocess.PIPE)
+        process = subprocess.Popen(
+            ["zstd", "-dc", str(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
         source = process.stdout
     else:
         source = path.open("rb")
@@ -119,7 +121,11 @@ def discover(config):
                             meta = row
                             break
                         if agent == "claude" and row.get("sessionId"):
-                            meta = {"id": row["sessionId"], "cwd": row.get("cwd", "")}
+                            meta = {
+                                "id": row["sessionId"],
+                                "cwd": row.get("cwd", ""),
+                                "version": row.get("version", "unknown"),
+                            }
                             break
                         if n > 200:
                             break

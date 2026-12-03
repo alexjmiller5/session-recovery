@@ -28,11 +28,13 @@ class Config(BaseModel):
     tasks_token_command: list[str] = []
     herdr_command: list[str] = ["hc", "connect"]
     workspace_roots: list[Path] = []
+    workspace_search_roots: list[Path] = []
     artifact_roots: list[Path] = []
     max_file_bytes: int = Field(default=128 * 1024 * 1024, gt=0)
     recent_days: int = Field(default=30, ge=1)
     release_days: int = Field(default=90, ge=90)
     restic: str = "restic"
+    read_only: bool = False
     heartbeat_command: list[str] = []
     pruning_enabled: bool = False
 

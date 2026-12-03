@@ -17,6 +17,8 @@ session-recovery status
 
 Configuration lives under `$XDG_CONFIG_HOME/session-recovery/config.json`; recovery state is under `$XDG_STATE_HOME/session-recovery`. Set `machine` to an independent stable host identifier and `repository` to a Restic repository URL. `environment_commands` maps environment names to argv arrays whose standard output supplies each credential. Use native secure storage or a credential command; do not store secrets in the JSON file. Restic also accepts its standard environment variables. `tasks_command` must return a complete JSON array with `id`, `status`, `agent_sessions` and `deleted_at`, or configure `tasks_url` and an independently enrolled `tasks_token_command` for projected task reads. Never use an administrator credential for a background consumer.
 
+Set `workspace_roots` for explicit work trees. `workspace_search_roots` scans immediate child Git repositories, useful when sessions start in the home directory. `artifact_roots` includes additional scratch or handoff directories. Workspace manifests preserve modified, staged, deleted and untracked files; authentication stores and dependency caches remain excluded.
+
 For example, using native Keychain storage on macOS:
 
 ```json
@@ -48,9 +50,11 @@ session-recovery check
 session-recovery drill
 ```
 
-Restore to a new staging directory, inspect the manifest, then import selected sessions. Existing conflicting destination files are refused. Use repeated `--map OLD=NEW` options to relocate external roots. Native clients own database schema creation; enroll/initialize them first. No saved shell commands execute during import. `recover-state` rebuilds the collector's protection state from offsite data. `drill` verifies an isolated archive restore; native conversation continuation must also be verified on the target agent version.
+For recovery with a separately issued read-only storage credential, supply the standard Restic environment variables and run `session-recovery --repository <repository-url> --read-only restore /new/staging`. This avoids writing repository locks. Keep this credential and each repository password accessible independently of the source machine.
 
-The five-minute schedule runs only while the host is awake. Configure a dedicated external success heartbeat so machine loss is detectable independently of the machine. Weekly integrity checks and monthly archive restore drills are installed by the module. Inspect `status` for adapter errors and missing task-linked sessions; upload success alone does not establish full coverage. Authentication stores and caches are excluded. This package does not back up unrelated personal application libraries.
+Restore to a new staging directory, inspect the manifest, then import selected sessions. Every staged bundle and workspace file is verified before success is reported. Existing conflicting destination files are refused. Use repeated `--map OLD=NEW` options to relocate external roots. Native clients own database schema creation; enroll/initialize them first. Incompatible database schemas refuse import before files are written; `--transcript-only` explicitly imports conversation files while leaving metadata staged for inspection. No saved shell commands execute during import. `recover-state` rebuilds the collector's protection state from offsite data. `drill` verifies an isolated archive restore; native conversation continuation must also be verified on the target agent version.
+
+The five-minute schedule runs only while the host is awake. Configure a dedicated external success heartbeat so machine loss is detectable independently of the machine. Weekly integrity checks and monthly archive restore drills are installed by the module. Task references from other hosts and external cloud conversations remain recorded for a cross-host coverage audit. Inspect `status` for adapter errors and unresolved task-linked sessions; upload success alone does not establish full coverage. Authentication stores and caches are excluded. This package does not back up unrelated personal application libraries.
 
 ## Develop
 

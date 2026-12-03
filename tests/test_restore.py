@@ -120,3 +120,12 @@ def test_machine_local_integer_ids_do_not_drop_restored_metadata(tmp_path):
     db = sqlite3.connect(home / ".codex/state_5.sqlite")
     assert db.execute("SELECT count(*) FROM session_model_ids").fetchone()[0] == 2
     db.close()
+
+
+def test_read_only_repository_mode_never_attempts_mutation(tmp_path):
+    from session_recovery.restic import Restic
+
+    c = fixture_config(tmp_path)
+    c.read_only = True
+    with pytest.raises(ValueError, match="Read-only"):
+        Restic(c).run(["backup", "."])

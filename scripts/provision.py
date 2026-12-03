@@ -18,6 +18,8 @@ BATCHES = {
     host.lower(): [f"{host}_{field}" for field in FIELDS] for host in ["PRIMARY", "SECONDARY"]
 }
 
+BATCHES["recovery"] = ["RECOVERY_ACCESS_KEY_ID", "RECOVERY_SECRET_ACCESS_KEY"]
+
 
 def api(client, method, path, body=None):
     response = client.request(method, path, json=body)
@@ -62,6 +64,35 @@ def mint_repository(client, account, bucket):
     }
 
 
+def mint_reader(client, account, prefix):
+    permissions = api(client, "GET", f"accounts/{account}/tokens/permission_groups")
+    permission = next(
+        p["id"] for p in permissions if p["name"] == "Workers R2 Storage Bucket Item Read"
+    )
+    token = api(
+        client,
+        "POST",
+        f"accounts/{account}/tokens",
+        {
+            "name": prefix + "-recovery-reader",
+            "policies": [
+                {
+                    "effect": "allow",
+                    "permission_groups": [{"id": permission}],
+                    "resources": {
+                        f"com.cloudflare.edge.r2.bucket.{account}_default_{prefix}-{role}": "*"
+                        for role in ["primary", "secondary"]
+                    },
+                }
+            ],
+        },
+    )
+    return {
+        "RECOVERY_ACCESS_KEY_ID": token["id"],
+        "RECOVERY_SECRET_ACCESS_KEY": hashlib.sha256(token["value"].encode()).hexdigest(),
+    }
+
+
 def heartbeat(host):
     with httpx.Client(
         headers={"X-Api-Key": os.environ["HEALTHCHECKS_API_KEY"]}, timeout=30
@@ -97,15 +128,23 @@ def main():
             headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]},
             timeout=60,
         ) as client:
-            values = mint_repository(
-                client,
-                os.environ["CLOUDFLARE_ACCOUNT_ID"],
-                os.environ.get("SESSION_RECOVERY_BUCKET_PREFIX", "session-recovery")
-                + "-"
-                + args.batch,
-            )
-        values["HEARTBEAT_URL"] = heartbeat(args.batch)
-        print(json.dumps({f"{args.batch.upper()}_{key}": value for key, value in values.items()}))
+            if args.batch == "recovery":
+                values = mint_reader(
+                    client,
+                    os.environ["CLOUDFLARE_ACCOUNT_ID"],
+                    os.environ.get("SESSION_RECOVERY_BUCKET_PREFIX", "session-recovery"),
+                )
+            else:
+                values = mint_repository(
+                    client,
+                    os.environ["CLOUDFLARE_ACCOUNT_ID"],
+                    os.environ.get("SESSION_RECOVERY_BUCKET_PREFIX", "session-recovery")
+                    + "-"
+                    + args.batch,
+                )
+                values["HEARTBEAT_URL"] = heartbeat(args.batch)
+                values = {f"{args.batch.upper()}_{key}": value for key, value in values.items()}
+        print(json.dumps(values))
     else:
         parser.error("Use --batch to provision one independently revocable caller")
 

@@ -16,6 +16,7 @@ def test_bootstrap_field_manifest_is_line_delimited():
     batches = json.loads(
         subprocess.check_output([sys.executable, str(script), "--batches"], text=True)
     )
+    assert "recovery" in batches
     assert all(field in fields for group in batches.values() for field in group)
 
 
@@ -63,3 +64,34 @@ def test_bucket_credentials_are_scoped_and_minted_for_one_caller():
         == "s3:https://account.r2.cloudflarestorage.com/session-recovery-primary"
     )
     assert len(result["PASSWORD"]) >= 40
+
+
+def test_operator_recovery_credential_is_independent_and_read_only():
+    import json
+
+    spec = importlib.util.spec_from_file_location(
+        "provision", Path(__file__).parents[1] / "scripts/provision.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    policies = []
+
+    def request(r):
+        if r.url.path.endswith("permission_groups"):
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "result": [{"name": "Workers R2 Storage Bucket Item Read", "id": "read-only"}],
+                },
+            )
+        policies.append(json.loads(r.content)["policies"])
+        return httpx.Response(
+            200, json={"success": True, "result": {"id": "operator", "value": "independent"}}
+        )
+
+    client = httpx.Client(base_url="https://example.test/", transport=httpx.MockTransport(request))
+    values = module.mint_reader(client, "account", "session-recovery")
+    assert values["RECOVERY_ACCESS_KEY_ID"] == "operator"
+    assert policies[0][0]["permission_groups"] == [{"id": "read-only"}]
+    assert len(policies[0][0]["resources"]) == 2
