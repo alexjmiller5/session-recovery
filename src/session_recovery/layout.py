@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import subprocess
 import uuid
 
@@ -110,6 +111,8 @@ def reopen_layout(document, tab_id, space_id, home, mappings=None, app="herdr-ap
                 pane=anchors[-1],
                 direction=direction,
                 argv=[
+                    "/usr/bin/env",
+                    "PATH=" + os.environ.get("PATH", os.defpath),
                     "/bin/sh",
                     "-c",
                     'cd "$1" && shift && exec "$@"',

@@ -90,3 +90,57 @@ def test_native_app_returns_terminal_and_pane_is_resolved_from_inventory(tmp_pat
         fixture(), "old-tab", "target-space", tmp_path, {"/old/home": str(tmp_path)}
     )
     assert result["pane"] == "new-pane"
+
+
+def test_split_uses_callers_installed_agent_path_and_target_directory(tmp_path, monkeypatch):
+    import json
+    import os
+    import subprocess
+
+    from session_recovery.layout import reopen_layout
+
+    agent = tmp_path / "bin/codex"
+    agent.parent.mkdir()
+    agent.write_text("#!/bin/sh\npwd\n")
+    agent.chmod(0o700)
+    monkeypatch.setenv("PATH", str(agent.parent) + os.pathsep + os.environ["PATH"])
+    path = tmp_path / ".codex/sessions" / (SID + ".jsonl")
+    path.parent.mkdir(parents=True)
+    path.write_text("{}\n")
+    document = fixture()
+    leaf = document["doc.get"]["value"]["spaces"][0]["tabs"][0]["root"]
+    document["doc.get"]["value"]["spaces"][0]["tabs"][0]["root"] = {
+        "type": "row",
+        "children": [leaf, leaf],
+    }
+    calls = []
+    replies = iter(
+        [
+            {"tab": "new-tab", "terminal": "new-terminal"},
+            {
+                "spaces": [
+                    {
+                        "tabs": [
+                            {
+                                "id": "new-tab",
+                                "terminals": [{"terminal": "new-terminal", "pane": "new-pane"}],
+                            }
+                        ]
+                    }
+                ]
+            },
+            {"pane": "second-pane", "terminal": "second-terminal"},
+        ]
+    )
+    real_run = subprocess.run
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, json.dumps(next(replies)), "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    reopen_layout(document, "old-tab", "target-space", tmp_path, {"/old/home": str(tmp_path)})
+    launch = json.loads(calls[-1][-1])["argv"]
+    result = real_run(launch, env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert result.returncode == 0
+    assert result.stdout.strip() == str(tmp_path)
