@@ -20,6 +20,7 @@ EXCLUDED_DIRS = {
     "__pycache__",
     ".build",
     "DerivedData",
+    "CompilationCache.noindex",
     ".wrangler",
     "Pods",
     ".svelte-kit",
@@ -51,7 +52,21 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
     files.mkdir(exist_ok=True, mode=0o700)
     result = {"root": str(root), "files": [], "deleted": [], "excluded": [], "errors": []}
     if artifacts:
-        candidates = [p.relative_to(root) for p in root.rglob("*") if p.is_file()]
+        candidates = []
+
+        def onerror(error):
+            raise error
+
+        for directory, dirs, names in os.walk(root, onerror=onerror):
+            folder = Path(directory)
+            for name in dirs[:]:
+                path = folder / name
+                relative = path.relative_to(root)
+                if excluded(relative) or path.is_symlink():
+                    result["excluded"].append(str(relative))
+                    dirs.remove(name)
+            candidates.extend((folder / name).relative_to(root) for name in names)
+        result["excluded"].sort()
     else:
         status = subprocess.run(
             [
@@ -90,14 +105,19 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
         source = root / relative
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Unsafe workspace path")
-        if excluded(relative) or credential_path(source, Path.home()):
+        if (
+            (artifacts and source.is_symlink())
+            or excluded(relative)
+            or credential_path(source, Path.home())
+        ):
             result["excluded"].append(str(relative))
             continue
         if not source.exists():
             result["deleted"].append(str(relative))
             continue
         if (
-            source.is_symlink()
+            not source.is_file()
+            or source.is_symlink()
             or not source.resolve().is_relative_to(root)
             or source.stat().st_size > limit
         ):

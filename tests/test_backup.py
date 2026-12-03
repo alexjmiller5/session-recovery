@@ -165,3 +165,33 @@ def test_blocked_git_cannot_prevent_offsite_native_backup(configured, tmp_path, 
     assert result["snapshot_id"]
     assert result["coverage_complete"] is False
     assert any("Workspace capture failed" in e for e in result["errors"])
+
+
+def test_artifact_backup_excludes_build_caches_and_symlinks(configured, tmp_path):
+    c, _ = configured
+    root = tmp_path / "scratch"
+    cache = root / "out/CompilationCache.noindex"
+    cache.mkdir(parents=True)
+    (cache / "data.v1").write_bytes(b"cache" * 200)
+    (root / "handoff.md").write_text("resume here")
+    (root / "handoff-link").symlink_to("handoff.md")
+    c.artifact_roots = [root]
+    c.max_file_bytes = 100
+
+    assert backup(c)["coverage_complete"]
+    index = json.loads((c.state_dir / "workspaces.json").read_text())
+    bundle = c.state_dir / next(iter(index.values()))["bundle"]
+    assert (bundle / "files/handoff.md").read_text() == "resume here"
+    manifest = json.loads((bundle / "workspace.json").read_text())
+    assert set(manifest["excluded"]) == {"handoff-link", "out/CompilationCache.noindex"}
+
+
+def test_oversized_regular_artifact_still_reports_incomplete_coverage(configured, tmp_path):
+    c, _ = configured
+    root = tmp_path / "scratch"
+    root.mkdir()
+    (root / "handoff.zip").write_bytes(b"x" * 101)
+    c.artifact_roots = [root]
+    c.max_file_bytes = 100
+
+    assert not backup(c)["coverage_complete"]
