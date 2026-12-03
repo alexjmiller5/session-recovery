@@ -16,7 +16,7 @@ import httpx
 from .capture import capture, discover, verify_bundle
 from .registry import Registry, atomic_json, protected_keys
 from .restic import Restic
-from .tasks import read_tasks, reconcile
+from .tasks import UUID, read_tasks, reconcile
 from .workspace import capture_workspace, verify_workspace
 
 
@@ -104,7 +104,12 @@ def core_snapshot(config):
     for terminal in result["terminal.list"].get("terminals", []):
         labels = terminal.get("labels", {})
         if terminal.get("state", "live") == "live" and labels.get("session.id"):
-            live.append(f"{config.machine}/{labels.get('session.agent')}/{labels['session.id']}")
+            sid = labels["session.id"]
+            if labels.get("session.agent") == "pi":
+                match = UUID.search(Path(labels.get("session.file") or sid).name)
+                if match:
+                    sid = match.group()
+            live.append(f"{config.machine}/{labels.get('session.agent')}/{sid}")
     # Keep semantic labels and document only, not runtime process/environment records.
     result["sessions"] = [
         {
@@ -298,8 +303,12 @@ def recover_state(config, snapshot="latest"):
         workspaces = json.loads(workspace_index.read_text()) if workspace_index.exists() else {}
         for source in (root / "workspaces").glob("*"):
             if source.name in workspaces:
-                verify_workspace(config.state_dir / workspaces[source.name]["bundle"])
-                continue
+                try:
+                    verify_workspace(config.state_dir / workspaces[source.name]["bundle"])
+                except (ValueError, OSError):
+                    pass
+                else:
+                    continue
             verify_workspace(source)
             target = config.state_dir / "workspace-cache" / source.name / uuid.uuid4().hex
             target.parent.mkdir(parents=True, exist_ok=True)

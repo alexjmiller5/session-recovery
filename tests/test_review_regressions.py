@@ -133,3 +133,37 @@ def test_corrupt_compressed_transcript_is_not_verified(tmp_path):
     sessions, _ = discover(c)
     with pytest.raises(ValueError, match="compressed"):
         capture(c, sessions[0])
+
+
+def test_live_pi_file_identity_protects_native_uuid(tmp_path, monkeypatch):
+    import types
+
+    from session_recovery.backup import core_snapshot
+
+    c = fixture_config(tmp_path)
+    source = write_session(c, "pi")
+    c.herdr_command = ["core"]
+
+    def run(argv, **kwargs):
+        method = json.loads(kwargs["input"])["method"]
+        result = (
+            {"value": {"spaces": []}}
+            if method == "doc.get"
+            else {
+                "terminals": [
+                    {
+                        "address": "t1",
+                        "state": "live",
+                        "labels": {
+                            "session.agent": "pi",
+                            "session.id": str(source),
+                            "session.file": str(source),
+                        },
+                    }
+                ]
+            }
+        )
+        return types.SimpleNamespace(stdout=json.dumps({"result": result}))
+
+    monkeypatch.setattr("session_recovery.backup.subprocess.run", run)
+    assert core_snapshot(c)[1] == [f"test/pi/{source.stem}"]

@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import uuid
+from datetime import datetime
 
 import httpx
 
@@ -102,4 +103,12 @@ def reconcile(registry, tasks):
                 missing.append({"task_id": task["id"], "agent": agent, "native_id": sid})
             for key in keys:
                 registry.link(key, task["id"], task.get("status", "Unknown"))
+                protection = registry.sessions[key]["tasks"][task["id"]]
+                released = protection.get("released_at")
+                if (
+                    released is not None
+                    and task.get("hub_at")
+                    and datetime.fromisoformat(task["hub_at"]).timestamp() > released
+                ):
+                    protection["released_at"] = None
     return {"missing": missing, "errors": errors}

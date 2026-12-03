@@ -122,3 +122,20 @@ def test_first_success_is_a_full_baseline_even_for_old_unlinked_sessions(configu
     old = time.time() - 400 * 86400
     os.utime(source, (old, old))
     assert backup(c)["protected"] == 1
+
+
+def test_offsite_recovery_repairs_damaged_workspace_cache(configured, tmp_path):
+    from session_recovery.workspace import verify_workspace
+
+    c, _ = configured
+    root = tmp_path / "artifacts"
+    root.mkdir()
+    (root / "asset").write_text("recoverable asset")
+    c.artifact_roots = [root]
+    backup(c)
+    index = json.loads((c.state_dir / "workspaces.json").read_text())
+    entry = next(iter(index.values()))
+    (c.state_dir / entry["bundle"] / "files/asset").unlink()
+    recover_state(c)
+    index = json.loads((c.state_dir / "workspaces.json").read_text())
+    assert verify_workspace(c.state_dir / next(iter(index.values()))["bundle"])["files"]

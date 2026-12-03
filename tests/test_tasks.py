@@ -67,3 +67,23 @@ def test_pagination_follows_cursor_even_for_short_pages(tmp_path, monkeypatch):
     assert tasks.read_tasks(c) == [a, b]
     with pytest.raises(StopIteration):
         next(replies)
+
+
+def test_completed_task_updated_after_release_is_protected_again(tmp_path):
+    r = Registry(tmp_path / "r.json")
+    key = f"host/codex/{SID}"
+    r.observe(key, 0)
+    r.link(key, "task", "Completed")
+    r.release(key, "task", 1)
+    reconcile(
+        r,
+        [
+            {
+                "id": "task",
+                "status": "Completed",
+                "hub_at": "2026-12-01T00:00:00.000Z",
+                "agent_sessions": f"codex resume {SID}",
+            }
+        ],
+    )
+    assert r.sessions[key]["tasks"]["task"]["released_at"] is None
