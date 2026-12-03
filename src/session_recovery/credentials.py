@@ -2,6 +2,7 @@
 
 import json
 import os
+import plistlib
 import re
 import socket
 import subprocess
@@ -30,6 +31,24 @@ def store_keychain(values):
     )
     if result.returncode:
         raise ValueError("Native Keychain enrollment failed; use the logged-in desktop session")
+    for name, value in values.items():
+        verified = subprocess.run(
+            [
+                "/usr/bin/security",
+                "find-generic-password",
+                "-s",
+                "session-recovery",
+                "-a",
+                name,
+                "-w",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if verified.returncode or verified.stdout.rstrip("\n") != value:
+            raise ValueError("Native Keychain credential verification failed")
 
 
 def receive(path):
@@ -62,19 +81,25 @@ def enroll(values, desktop=False):
             os.chmod(path, 0o600)
             listener.listen(1)
             listener.settimeout(90)
+            enrollment_job = Path(directory) / "enrollment.plist"
+            enrollment_job.write_bytes(
+                plistlib.dumps(
+                    {
+                        "Label": label,
+                        "RunAtLoad": True,
+                        "ProgramArguments": [
+                            sys.executable,
+                            "-m",
+                            "session_recovery.cli",
+                            "credential-receive",
+                            str(path),
+                        ],
+                    }
+                )
+            )
+            domain = f"gui/{os.getuid()}"
             subprocess.run(
-                [
-                    "/bin/launchctl",
-                    "submit",
-                    "-l",
-                    label,
-                    "--",
-                    sys.executable,
-                    "-m",
-                    "session_recovery.cli",
-                    "credential-receive",
-                    str(path),
-                ],
+                ["/bin/launchctl", "bootstrap", domain, str(enrollment_job)],
                 check=True,
                 capture_output=True,
                 timeout=30,
@@ -90,7 +115,7 @@ def enroll(values, desktop=False):
                         raise ValueError("Native desktop enrollment failed")
             finally:
                 subprocess.run(
-                    ["/bin/launchctl", "remove", label],
+                    ["/bin/launchctl", "bootout", f"{domain}/{label}"],
                     check=False,
                     capture_output=True,
                     timeout=30,
