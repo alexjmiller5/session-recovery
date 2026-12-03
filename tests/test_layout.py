@@ -55,6 +55,33 @@ def test_valid_uuid_without_restored_transcript_cannot_create_tab(tmp_path):
         plan_layout(fixture(), "old-tab", tmp_path, {"/old/home": str(tmp_path)})
 
 
+@pytest.mark.parametrize("alias", [False, True])
+def test_layout_refuses_duplicate_codex_identity(tmp_path, alias):
+    session_id = "abcdefab-cdef-4abc-8abc-0123456789ab"
+    directory = tmp_path / ".codex/sessions"
+    directory.mkdir(parents=True)
+    (directory / (session_id + ".jsonl")).write_text("{}\n")
+    document = fixture()
+    document["sessions"][0]["labels"]["session.id"] = session_id
+    document["sessions"].append(
+        {
+            "terminal": "second-terminal",
+            "labels": {
+                "session.agent": "codex",
+                "session.id": session_id.upper() if alias else session_id,
+                "session.cwd": "/old/home",
+            },
+        }
+    )
+    tab = document["doc.get"]["value"]["spaces"][0]["tabs"][0]
+    tab["root"] = {
+        "type": "row",
+        "children": [tab["root"], {"content": {"terminal": "second-terminal"}}],
+    }
+    with pytest.raises(ValueError, match="duplicate native identity"):
+        plan_layout(document, "old-tab", tmp_path, {"/old/home": str(tmp_path)})
+
+
 def test_native_app_returns_terminal_and_pane_is_resolved_from_inventory(tmp_path, monkeypatch):
     import json
     import subprocess
@@ -109,9 +136,21 @@ def test_split_uses_callers_installed_agent_path_and_target_directory(tmp_path, 
     path.write_text("{}\n")
     document = fixture()
     leaf = document["doc.get"]["value"]["spaces"][0]["tabs"][0]["root"]
+    second_session = "00000000-0000-4000-8000-000000000002"
+    (path.parent / (second_session + ".jsonl")).write_text("{}\n")
+    document["sessions"].append(
+        {
+            "terminal": "second-saved-terminal",
+            "labels": {
+                "session.agent": "codex",
+                "session.id": second_session,
+                "session.cwd": "/old/home",
+            },
+        }
+    )
     document["doc.get"]["value"]["spaces"][0]["tabs"][0]["root"] = {
         "type": "row",
-        "children": [leaf, leaf],
+        "children": [leaf, {"content": {"terminal": "second-saved-terminal"}}],
     }
     calls = []
     replies = iter(

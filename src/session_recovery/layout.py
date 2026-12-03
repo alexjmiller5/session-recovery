@@ -24,6 +24,7 @@ def plan_layout(document, tab_id, home, mappings=None):
     tab = copy.deepcopy(matches[0])
     saved = {x["terminal"]: x["labels"] for x in document["sessions"]}
     records = {}
+    identities = set()
     for leaf in leaves(tab["root"]):
         terminal = leaf["content"].get("terminal")
         if not terminal or terminal not in saved:
@@ -32,8 +33,21 @@ def plan_layout(document, tab_id, home, mappings=None):
         agent, sid = labels.get("session.agent"), labels.get("session.id")
         if agent not in {"codex", "claude", "pi"}:
             raise ValueError("Only known native agent panes can be reconstructed")
+        if agent == "pi":
+            source = labels.get("session.file")
+            if not source:
+                raise ValueError("Pi requires its exact restored session file")
+            path = destination_path(
+                source, document.get("source_home", str(home)), home, mappings or {}
+            )
+            native_id = str(path.resolve())
+        else:
+            native_id = str(uuid.UUID(sid))
+        identity = (agent, native_id)
+        if identity in identities:
+            raise ValueError("Refusing duplicate native identity in saved layout")
+        identities.add(identity)
         if agent in {"codex", "claude"}:
-            uuid.UUID(sid)
             roots = (
                 [home / ".claude/projects"]
                 if agent == "claude"
@@ -48,12 +62,6 @@ def plan_layout(document, tab_id, home, mappings=None):
             raise ValueError("Map the saved working directory before reopening")
         argv = [agent, "resume" if agent == "codex" else "--resume", sid]
         if agent == "pi":
-            source = labels.get("session.file")
-            if not source:
-                raise ValueError("Pi requires its exact restored session file")
-            path = destination_path(
-                source, document.get("source_home", str(home)), home, mappings or {}
-            )
             if not path.is_file():
                 raise ValueError("Restore the Pi transcript before reopening")
             argv = ["pi", "--session", str(path)]
