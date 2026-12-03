@@ -53,3 +53,40 @@ def test_layout_refuses_missing_identity_before_creating_tabs(tmp_path):
 def test_valid_uuid_without_restored_transcript_cannot_create_tab(tmp_path):
     with pytest.raises(ValueError, match="Restore"):
         plan_layout(fixture(), "old-tab", tmp_path, {"/old/home": str(tmp_path)})
+
+
+def test_native_app_returns_terminal_and_pane_is_resolved_from_inventory(tmp_path, monkeypatch):
+    import json
+    import subprocess
+
+    from session_recovery.layout import reopen_layout
+
+    path = tmp_path / ".codex/sessions" / (SID + ".jsonl")
+    path.parent.mkdir(parents=True)
+    path.write_text("{}\n")
+    replies = iter(
+        [
+            {"tab": "new-tab", "terminal": "new-terminal"},
+            {
+                "spaces": [
+                    {
+                        "tabs": [
+                            {
+                                "id": "new-tab",
+                                "terminals": [{"terminal": "new-terminal", "pane": "new-pane"}],
+                            }
+                        ]
+                    }
+                ]
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(next(replies)), ""),
+    )
+    result = reopen_layout(
+        fixture(), "old-tab", "target-space", tmp_path, {"/old/home": str(tmp_path)}
+    )
+    assert result["pane"] == "new-pane"

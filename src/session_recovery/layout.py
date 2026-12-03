@@ -83,7 +83,19 @@ def reopen_layout(document, tab_id, space_id, home, mappings=None, app="herdr-ap
     result = call(
         "tab.new", space=space_id, name=plan["name"], argv=first["argv"], folder=first["cwd"]
     )
-    tab, pane = result["tab"], result["pane"]
+    tab = result["tab"]
+    inventory = subprocess.run([app, "ls"], check=True, capture_output=True, text=True, timeout=30)
+    panes = [
+        terminal["pane"]
+        for space in json.loads(inventory.stdout)["spaces"]
+        for item in space["tabs"]
+        if item["id"] == tab
+        for terminal in item["terminals"]
+        if terminal["terminal"] == result["terminal"]
+    ]
+    if len(panes) != 1:
+        raise ValueError("Created tab has no unique native pane; inspect created tab")
+    pane = panes[0]
 
     def split(node, anchor):
         children = node.get("children", [])
@@ -97,8 +109,14 @@ def reopen_layout(document, tab_id, space_id, home, mappings=None, app="herdr-ap
                 "pane.split",
                 pane=anchors[-1],
                 direction=direction,
-                argv=child_spec["argv"],
-                folder=child_spec["cwd"],
+                argv=[
+                    "/bin/sh",
+                    "-c",
+                    'cd "$1" && shift && exec "$@"',
+                    "session-recovery",
+                    child_spec["cwd"],
+                    *child_spec["argv"],
+                ],
             )
             anchors.append(reply["pane"])
         for child, child_anchor in zip(children, anchors, strict=True):

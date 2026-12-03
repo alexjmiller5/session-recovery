@@ -106,10 +106,10 @@ def discover(config):
                 errors.append(f"Native root unreadable: {root}: {exc}")
                 continue
             for path in sorted(candidates):
+                if agent == "claude" and "subagents" in path.parts:
+                    continue
                 if path.is_symlink() or not path.is_file():
                     errors.append(f"Unsupported session path: {path}")
-                    continue
-                if agent == "claude" and "subagents" in path.parts:
                     continue
                 try:
                     meta = {}
@@ -214,7 +214,15 @@ def dependencies(config, session):
                     for p in [config.home, *config.artifact_roots]
                 ):
                     raise ValueError("Sidecar outside allowed roots")
-                sources.extend(p for p in resolved.rglob("*") if p.is_file() and not p.is_symlink())
+                for child in resolved.rglob("*"):
+                    if not child.is_file():
+                        continue
+                    if not any(
+                        child.resolve().is_relative_to(p.resolve())
+                        for p in [config.home, *config.artifact_roots]
+                    ):
+                        raise ValueError("Sidecar outside allowed roots")
+                    sources.append(child)
     transcripts = [p for p in sources if ".jsonl" in p.name]
     for row in (row for transcript in transcripts for row in json_lines(transcript)):
         stack = [row]
@@ -291,7 +299,7 @@ def capture(config, session, previous=None):
                         data["rows"] and not metadata[db][table]["rows"]
                     ):
                         metadata[db][table] = data
-    reads = {str(p): p for p in sources}
+    reads = {str(p): p.resolve() if p.is_symlink() else p for p in sources}
     carried = {}
     if prior:
         for entry in prior["files"]:

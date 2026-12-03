@@ -198,3 +198,17 @@ def test_search_root_captures_work_even_when_sessions_start_in_home(tmp_path):
     index, errors = collect_workspaces(c, [])
     assert not errors
     assert next(iter(index.values()))["root"] == str(repo)
+
+
+def test_native_child_symlink_keeps_its_content_without_becoming_a_session(tmp_path):
+    c = fixture_config(tmp_path)
+    source = write_session(c, "claude")
+    target = c.home / "shared-child.jsonl"
+    target.write_text('{"type":"message","text":"shared branch"}\n')
+    child = source.with_suffix("") / "subagents/agent-child.jsonl"
+    child.parent.mkdir(parents=True)
+    child.symlink_to(target)
+    sessions, errors = discover(c)
+    assert errors == []
+    manifest = verify_bundle(capture(c, sessions[0]))
+    assert any(f["source"] == str(child) for f in manifest["files"])

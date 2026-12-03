@@ -24,6 +24,8 @@ CREDENTIAL_ROOTS = [
 
 def credential_path(path: Path, home: Path):
     resolved = path.resolve()
+    if path != resolved and credential_path(resolved, home):
+        return True
     native_database = path.suffix in {".sqlite", ".db"} and any(
         resolved.is_relative_to((home / root).resolve()) for root in [".codex", ".claude", ".pi"]
     )
