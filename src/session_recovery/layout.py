@@ -31,7 +31,15 @@ def plan_layout(document, tab_id, home, mappings=None):
         agent, sid = labels.get("session.agent"), labels.get("session.id")
         if agent not in {"codex", "claude", "pi"}:
             raise ValueError("Only known native agent panes can be reconstructed")
-        uuid.UUID(sid)
+        if agent in {"codex", "claude"}:
+            uuid.UUID(sid)
+            roots = (
+                [home / ".claude/projects"]
+                if agent == "claude"
+                else [home / ".codex/sessions", home / ".codex/archived_sessions"]
+            )
+            if not any(any(root.rglob("*" + sid + ".jsonl*")) for root in roots if root.exists()):
+                raise ValueError("Restore the exact native transcript before reopening")
         cwd = destination_path(
             labels.get("session.cwd") or str(home), str(home), home, mappings or {}
         )
@@ -42,7 +50,9 @@ def plan_layout(document, tab_id, home, mappings=None):
             source = labels.get("session.file")
             if not source:
                 raise ValueError("Pi requires its exact restored session file")
-            path = destination_path(source, str(home), home, mappings or {})
+            path = destination_path(
+                source, document.get("source_home", str(home)), home, mappings or {}
+            )
             if not path.is_file():
                 raise ValueError("Restore the Pi transcript before reopening")
             argv = ["pi", "--session", str(path)]

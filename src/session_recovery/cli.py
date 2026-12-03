@@ -15,7 +15,7 @@ from .layout import plan_layout, reopen_layout
 from .maintenance import check, drill, maintenance
 from .registry import Registry, atomic_json
 from .restic import Restic
-from .restore import import_bundle
+from .restore import import_bundle, verify_snapshot
 
 
 def main():
@@ -40,6 +40,7 @@ def main():
     imp.add_argument("bundle", type=Path)
     imp.add_argument("--home", type=Path, default=Path.home())
     imp.add_argument("--map", action="append", default=[], metavar="OLD=NEW")
+    imp.add_argument("--transcript-only", action="store_true")
     layout = sub.add_parser("layout", help="Preview or explicitly recreate one native Herdr tab")
     layout.add_argument("snapshot", type=Path)
     layout.add_argument("--tab", required=True)
@@ -99,10 +100,13 @@ def main():
                 if args.destination.exists():
                     raise ValueError("Restore destination must not already exist")
                 Restic(config).run(["restore", args.snapshot, "--target", str(args.destination)])
-                result = {"staging": str(args.destination)}
+                result = {"staging": str(args.destination), **verify_snapshot(args.destination)}
             elif args.command == "import":
                 result = import_bundle(
-                    args.bundle, args.home, dict(x.split("=", 1) for x in args.map)
+                    args.bundle,
+                    args.home,
+                    dict(x.split("=", 1) for x in args.map),
+                    args.transcript_only,
                 )
             elif args.command == "layout":
                 document = json.loads((args.snapshot / "herdr.json").read_text())

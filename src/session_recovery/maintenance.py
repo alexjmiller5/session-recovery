@@ -7,6 +7,7 @@ from .backup import backup
 from .capture import verify_bundle
 from .registry import atomic_json
 from .restic import Restic
+from .workspace import verify_workspace
 
 
 def verification(config, kind):
@@ -32,6 +33,8 @@ def drill(config):
             if not source.resolve().is_relative_to(root.resolve()):
                 raise ValueError("Unsafe restored bundle path")
             verify_bundle(source)
+        for workspace in (root / "workspaces").glob("*"):
+            verify_workspace(workspace)
     verification(config, "restored_at")
     return {"archive_restore": "passed", "sessions": len(registry)}
 

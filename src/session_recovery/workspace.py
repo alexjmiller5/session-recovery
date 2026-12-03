@@ -1,12 +1,14 @@
 """Capture unfinished working files without dependency trees or auth stores."""
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
 from .registry import atomic_json
+from .safety import credential_path
 
 EXCLUDED_DIRS = {
     ".git",
@@ -64,7 +66,14 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
             capture_output=True,
             check=True,
         )
-        candidates = [Path(os.fsdecode(p)) for p in status.stdout.split(b"\0") if p]
+        staged = subprocess.run(
+            ["git", "-C", str(root), "diff", "--cached", "--no-renames", "--name-only", "-z"],
+            capture_output=True,
+            check=True,
+        )
+        candidates = [
+            Path(os.fsdecode(p)) for p in (status.stdout + staged.stdout).split(b"\0") if p
+        ]
         head = subprocess.run(
             ["git", "-C", str(root), "rev-parse", "HEAD"],
             capture_output=True,
@@ -72,11 +81,11 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
             check=False,
         )
         result["head"] = head.stdout.strip() if not head.returncode else None
-    for relative in dict.fromkeys(candidates):
+    for relative in sorted(set(candidates), key=str):
         source = root / relative
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Unsafe workspace path")
-        if excluded(relative):
+        if excluded(relative) or credential_path(source, Path.home()):
             result["excluded"].append(str(relative))
             continue
         if not source.exists():
@@ -102,3 +111,21 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
         result["files"].append({"path": str(relative), "sha256": digest})
     atomic_json(destination / "workspace.json", result)
     return result
+
+
+def verify_workspace(bundle):
+    manifest = json.loads((bundle / "workspace.json").read_text())
+    if manifest.get("errors"):
+        raise ValueError("Workspace capture is incomplete")
+    for entry in manifest["files"]:
+        path = bundle / "files" / entry["path"]
+        if (
+            not path.is_file()
+            or path.is_symlink()
+            or not path.resolve().is_relative_to(bundle.resolve())
+        ):
+            raise ValueError("Missing or unsafe workspace content")
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != entry["sha256"]:
+                raise ValueError("Workspace checksum mismatch")
+    return manifest

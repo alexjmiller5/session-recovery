@@ -71,3 +71,52 @@ def test_unfinished_workspace_and_credentials_exclusion(tmp_path):
     assert (destination / "files/new.txt").read_text() == "untracked work"
     assert not (destination / "files/.env").exists()
     assert ".env" in result["excluded"]
+
+
+def test_schema_mismatch_is_rejected_before_any_file_is_imported(tmp_path):
+    import sqlite3
+
+    c = fixture_config(tmp_path)
+    source = write_session(c)
+    db = sqlite3.connect(c.home / ".codex/state_5.sqlite")
+    db.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, title TEXT)")
+    db.execute("INSERT INTO threads VALUES (?, ?, ?)", (source.stem, str(source), "saved"))
+    db.commit()
+    db.close()
+    bundle = capture(c, discover(c)[0][0])
+    home = tmp_path / "destination"
+    (home / ".codex").mkdir(parents=True)
+    db = sqlite3.connect(home / ".codex/state_5.sqlite")
+    db.execute(
+        "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, title TEXT, extra TEXT)"
+    )
+    db.commit()
+    db.close()
+    with pytest.raises(ValueError):
+        import_bundle(bundle, home)
+    assert not (home / source.relative_to(c.home)).exists()
+
+
+def test_machine_local_integer_ids_do_not_drop_restored_metadata(tmp_path):
+    import sqlite3
+
+    c = fixture_config(tmp_path)
+    source = write_session(c)
+    sql = "CREATE TABLE session_model_ids (id INTEGER PRIMARY KEY, session_id TEXT, kind TEXT)"
+    db = sqlite3.connect(c.home / ".codex/state_5.sqlite")
+    db.execute(sql)
+    db.execute("INSERT INTO session_model_ids VALUES (1, ?, ?)", (source.stem, "saved"))
+    db.commit()
+    db.close()
+    bundle = capture(c, discover(c)[0][0])
+    home = tmp_path / "destination"
+    (home / ".codex").mkdir(parents=True)
+    db = sqlite3.connect(home / ".codex/state_5.sqlite")
+    db.execute(sql)
+    db.execute("INSERT INTO session_model_ids VALUES (1, 'other', 'existing')")
+    db.commit()
+    db.close()
+    import_bundle(bundle, home)
+    db = sqlite3.connect(home / ".codex/state_5.sqlite")
+    assert db.execute("SELECT count(*) FROM session_model_ids").fetchone()[0] == 2
+    db.close()

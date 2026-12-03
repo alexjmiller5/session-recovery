@@ -14,10 +14,10 @@ from pathlib import Path
 import httpx
 
 from .capture import capture, discover, verify_bundle
-from .registry import Registry, atomic_json, eligible
+from .registry import Registry, atomic_json, protected_keys
 from .restic import Restic
 from .tasks import read_tasks, reconcile
-from .workspace import capture_workspace
+from .workspace import capture_workspace, verify_workspace
 
 
 def collect_workspaces(config, sessions):
@@ -50,6 +50,23 @@ def collect_workspaces(config, sessions):
             if result["errors"]:
                 errors.append(f"Workspace incomplete: {root}")
             else:
+                previous = index.get(identifier)
+                if previous:
+                    prior_path = config.state_dir / previous["bundle"]
+                    prior = verify_workspace(prior_path)
+                    current_paths = {f["path"] for f in result["files"]}
+                    for entry in prior["files"]:
+                        if entry["path"] not in current_paths:
+                            dest = target / "files" / entry["path"]
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            os.link(prior_path / "files" / entry["path"], dest)
+                            result["files"].append(entry)
+                    result["files"].sort(key=lambda f: f["path"])
+                    atomic_json(target / "workspace.json", result)
+                    if result == prior:
+                        shutil.rmtree(target)
+                        continue
+                verify_workspace(target)
                 index[identifier] = {"root": root, "bundle": relative}
         except (OSError, ValueError, subprocess.SubprocessError):
             errors.append(f"Workspace capture failed: {root}")
@@ -68,7 +85,7 @@ def state_lock(config):
 def core_snapshot(config):
     if not config.herdr_command:
         return {}, []
-    result = {}
+    result = {"source_home": str(config.home)}
     for method, params in [("doc.get", {"name": "herdr-app"}), ("terminal.list", {})]:
         request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         p = subprocess.run(
@@ -145,7 +162,8 @@ def _backup(config, baseline):
     for session in sessions:
         key = session.key(config.machine)
         try:
-            bundle = capture(config, session)
+            previous = registry.sessions[key].get("bundle")
+            bundle = capture(config, session, config.state_dir / previous if previous else None)
             registry.sessions[key]["bundle"] = str(bundle.relative_to(config.state_dir))
         except (
             OSError,
@@ -157,12 +175,33 @@ def _backup(config, baseline):
             httpx.HTTPError,
         ) as exc:
             errors.append(f"{key}: {exc}")
+    native_db = config.home / ".codex/state_5.sqlite"
+    if native_db.exists():
+        con = sqlite3.connect(native_db.as_uri() + "?mode=ro", uri=True)
+        try:
+            if con.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='thread_spawn_edges'"
+            ).fetchone():
+                for parent_id, child_id in con.execute(
+                    "SELECT parent_thread_id,child_thread_id FROM thread_spawn_edges"
+                ):
+                    parent = f"{config.machine}/codex/{parent_id}"
+                    child = f"{config.machine}/codex/{child_id}"
+                    if parent in registry.sessions:
+                        deps = registry.sessions[parent].setdefault("dependencies", [])
+                        if child not in deps:
+                            deps.append(child)
+        finally:
+            con.close()
     now = time.time()
     workspaces, workspace_errors = collect_workspaces(config, sessions)
     errors.extend(workspace_errors)
     status_path = config.state_dir / "status.json"
     old_status = json.loads(status_path.read_text()) if status_path.exists() else {}
-    baseline_until = max(old_status.get("baseline_until", 0), now + 90 * 86400 if baseline else 0)
+    baseline_until = max(
+        old_status.get("baseline_until", 0),
+        now + 90 * 86400 if baseline or not old_status.get("last_success") else 0,
+    )
     registry.save()
     snapshot = config.state_dir / "snapshot"
     # Only this owned materialized view is rebuilt; original/immutable bundles remain.
@@ -171,12 +210,9 @@ def _backup(config, baseline):
     snapshot.mkdir(mode=0o700)
     (snapshot / "bundles").mkdir(mode=0o700)
     selected = {}
+    protection = protected_keys(registry.sessions, now, config.recent_days, config.release_days)
     for key, entry in registry.sessions.items():
-        if (
-            eligible(entry, now, config.recent_days, config.release_days)
-            and now > baseline_until
-            and not errors
-        ):
+        if key not in protection and now > baseline_until and not errors:
             continue
         if not entry.get("bundle"):
             errors.append(f"{key}: no recoverable bundle")
@@ -199,11 +235,13 @@ def _backup(config, baseline):
         source = config.state_dir / entry["bundle"]
         if not source.is_dir():
             raise ValueError("Protected workspace unavailable; run recover-state before backup")
+        verify_workspace(source)
         shutil.copytree(source, snapshot / "workspaces" / identifier, copy_function=os.link)
     coverage = {
         "missing_task_sessions": task_state["missing"],
         "errors": errors,
-        "complete": not errors and not task_state["missing"],
+        "complete": not errors,
+        "task_coverage_scope": "local native inventory; unresolved links require cross-host audit",
         "baseline_until": baseline_until,
     }
     atomic_json(snapshot / "coverage.json", coverage)
@@ -223,7 +261,8 @@ def _backup(config, baseline):
         "protected": len(selected),
     }
     atomic_json(status_path, status)
-    if config.heartbeat_command and coverage["complete"]:
+    compact_cache(config, registry.sessions, workspaces)
+    if config.heartbeat_command:
         subprocess.run(config.heartbeat_command, check=True, capture_output=True, timeout=30)
     return status
 
@@ -255,8 +294,13 @@ def recover_state(config, snapshot="latest"):
                 for task_id, protection in entry["tasks"].items():
                     local["tasks"].setdefault(task_id, protection)
         current.save()
-        workspaces = {}
+        workspace_index = config.state_dir / "workspaces.json"
+        workspaces = json.loads(workspace_index.read_text()) if workspace_index.exists() else {}
         for source in (root / "workspaces").glob("*"):
+            if source.name in workspaces:
+                verify_workspace(config.state_dir / workspaces[source.name]["bundle"])
+                continue
+            verify_workspace(source)
             target = config.state_dir / "workspace-cache" / source.name / uuid.uuid4().hex
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(source, target)
@@ -272,3 +316,28 @@ def recover_state(config, snapshot="latest"):
             {"baseline_until": coverage.get("baseline_until", 0)},
         )
     return {"recovered": len(entries)}
+
+
+def compact_cache(config, sessions, workspaces):
+    # A committed encrypted snapshot owns history; local cache keeps current revisions only.
+    keep = {
+        str((config.state_dir / x["bundle"]).resolve())
+        for x in [*sessions.values(), *workspaces.values()]
+        if x.get("bundle")
+    }
+    for namespace in ["bundles", "workspace-cache", "recovered"]:
+        base = config.state_dir / namespace
+        if not base.exists():
+            continue
+        for parent in base.iterdir():
+            if parent.is_symlink() or not parent.is_dir():
+                continue
+            for revision in parent.iterdir():
+                if revision.is_symlink() or not revision.is_dir():
+                    continue
+                try:
+                    uuid.UUID(revision.name)
+                except ValueError:
+                    continue
+                if str(revision.resolve()) not in keep:
+                    shutil.rmtree(revision)

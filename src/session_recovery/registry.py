@@ -68,3 +68,18 @@ def eligible(session, now, recent_days=30, release_days=90):
         if now - released < release_days * DAY:
             return False
     return True
+
+
+def protected_keys(sessions, now, recent_days=30, release_days=90):
+    selected = {
+        key
+        for key, value in sessions.items()
+        if not eligible(value, now, recent_days, release_days)
+    }
+    pending = list(selected)
+    while pending:
+        for child in sessions[pending.pop()].get("dependencies", []):
+            if child in sessions and child not in selected:
+                selected.add(child)
+                pending.append(child)
+    return selected

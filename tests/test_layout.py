@@ -32,6 +32,9 @@ def fixture():
 
 
 def test_layout_rebuilds_exact_native_identity_without_saved_shell_commands(tmp_path):
+    path = tmp_path / ".codex/sessions" / (SID + ".jsonl")
+    path.parent.mkdir(parents=True)
+    path.write_text('{"type":"session_meta","payload":{"id":"' + SID + '"}}\n')
     document = fixture()
     document["sessions"][0]["labels"]["argv"] = "dangerous captured command"
     plan = plan_layout(document, "old-tab", tmp_path, {"/old/home": str(tmp_path)})
@@ -45,3 +48,8 @@ def test_layout_refuses_missing_identity_before_creating_tabs(tmp_path):
     document["sessions"][0]["labels"]["session.id"] = "not-an-id"
     with pytest.raises(ValueError):
         plan_layout(document, "old-tab", tmp_path, {"/old/home": str(tmp_path)})
+
+
+def test_valid_uuid_without_restored_transcript_cannot_create_tab(tmp_path):
+    with pytest.raises(ValueError, match="Restore"):
+        plan_layout(fixture(), "old-tab", tmp_path, {"/old/home": str(tmp_path)})

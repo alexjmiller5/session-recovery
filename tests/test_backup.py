@@ -112,3 +112,13 @@ def test_explicit_environment_credential_overrides_configured_command(configured
     c, _ = configured
     c.environment_commands = {"RESTIC_PASSWORD": ["/usr/bin/false"]}
     assert Restic(c).snapshots() == []
+
+
+def test_first_success_is_a_full_baseline_even_for_old_unlinked_sessions(configured):
+    import time
+
+    c, _ = configured
+    source = write_session(c)
+    old = time.time() - 400 * 86400
+    os.utime(source, (old, old))
+    assert backup(c)["protected"] == 1
