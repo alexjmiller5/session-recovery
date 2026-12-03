@@ -240,12 +240,20 @@ def recover_state(config, snapshot="latest"):
                 raise ValueError("Invalid recovery bundle path")
             verify_bundle(source)
             identifier = hashlib.sha256(key.encode()).hexdigest()
-            target = config.state_dir / "recovered" / identifier
-            target.parent.mkdir(exist_ok=True, mode=0o700)
-            if not target.exists():
-                shutil.copytree(source, target)
+            target = config.state_dir / "recovered" / identifier / uuid.uuid4().hex
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.copytree(source, target)
             entry["bundle"] = str(target.relative_to(config.state_dir))
-            current.sessions.setdefault(key, entry)
+            if key not in current.sessions:
+                current.sessions[key] = entry
+            else:
+                local = current.sessions[key]
+                try:
+                    verify_bundle(config.state_dir / local["bundle"])
+                except (OSError, ValueError, KeyError):
+                    local["bundle"] = entry["bundle"]
+                for task_id, protection in entry["tasks"].items():
+                    local["tasks"].setdefault(task_id, protection)
         current.save()
         workspaces = {}
         for source in (root / "workspaces").glob("*"):

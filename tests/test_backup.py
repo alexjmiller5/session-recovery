@@ -86,3 +86,29 @@ def test_configured_workspace_is_present_in_offsite_restore(configured, tmp_path
         next(destination.glob("workspaces/*/files/unfinished.txt")).read_text()
         == "must survive the fire"
     )
+
+
+def test_recover_state_repairs_missing_cached_bundle_without_losing_pins(configured):
+    import shutil
+
+    from session_recovery.registry import Registry
+
+    c, _ = configured
+    source = write_session(c)
+    backup(c)
+    registry = Registry(c.state_dir / "registry.json")
+    key = next(iter(registry.sessions))
+    registry.pin(key, True)
+    shutil.rmtree(c.state_dir / registry.sessions[key]["bundle"])
+    registry.save()
+    source.unlink()
+    recover_state(c)
+    result = backup(c)
+    assert result["protected"] == 1
+    assert Registry(c.state_dir / "registry.json").sessions[key]["pinned"] is True
+
+
+def test_explicit_environment_credential_overrides_configured_command(configured):
+    c, _ = configured
+    c.environment_commands = {"RESTIC_PASSWORD": ["/usr/bin/false"]}
+    assert Restic(c).snapshots() == []

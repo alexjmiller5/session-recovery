@@ -14,7 +14,8 @@ class Restic:
         for name, argv in self.config.environment_commands.items():
             if not name.replace("_", "").isalnum() or not name.isupper():
                 raise ValueError("Invalid credential environment name")
-            env[name] = command_value(argv)
+            if name not in env:
+                env[name] = command_value(argv)
         env["RESTIC_REPOSITORY"] = self.config.repository
         env["RESTIC_CACHE_DIR"] = str(self.config.state_dir / "restic-cache")
         p = subprocess.run(
