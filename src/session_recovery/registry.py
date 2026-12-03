@@ -9,7 +9,7 @@ DAY = 86400
 TERMINAL = {"Completed", "Canceled"}
 
 
-def atomic_json(path: Path, value):
+def atomic_json(path: Path, value, *, durable=False):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
@@ -18,6 +18,14 @@ def atomic_json(path: Path, value):
             out.flush()
             os.fsync(out.fileno())
         os.replace(temporary, path)
+        if durable:
+            # Persist both the rename and its state subdirectory when newly created.
+            for directory in (path.parent, path.parent.parent):
+                directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -33,6 +41,8 @@ class Registry:
         if activity > entry["activity"]:
             for task in entry["tasks"].values():
                 task["released_at"] = None
+            if entry.get("finished_at") is not None:
+                entry.setdefault("recovery_finished_at", entry["finished_at"])
             entry["finished_at"] = None
             entry["activity"] = activity
         return entry
@@ -45,6 +55,7 @@ class Registry:
 
     def finish(self, key, now):
         self.sessions[key]["finished_at"] = now
+        self.sessions[key]["recovery_finished_at"] = now
 
     def release(self, key, task_id, now):
         self.sessions[key]["tasks"][task_id]["released_at"] = now

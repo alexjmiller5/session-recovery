@@ -61,3 +61,36 @@ The five-minute schedule runs only while the host is awake. Configure a dedicate
 ## Develop
 
 Use `just test`, `just check`, `just fmt` and `just build`. Tests use synthetic data and a real local encrypted Restic repository. Set `TEST_RESTIC` to the installed Restic executable when it is not on PATH.
+
+### Native startup recovery checkpoint
+
+A complete backup with eligible native Herdr panes includes a versioned
+`herdr-resume.json` in its encrypted snapshot. After Restic acknowledges the
+snapshot, the collector also publishes the checkpoint separately in the local
+recovery state directory. An empty inventory, changing layout, unconfirmed
+native process, missing transcript, or incomplete backup leaves the last local
+checkpoint in place. The existing `herdr.json` remains available for manual
+layout recovery.
+
+Eligibility requires a local tab and a uniquely registered native identity
+with a confirmed foreground process and a freshly verified transcript bundle.
+Plain, remote, closed and finished panes are excluded. A recorded finish stays
+excluded after later transcript writes. Mixed tabs retain the eligible split
+structure. Plans use the exact saved working directory and generate native
+resume arguments from identity. The same-host planner verifies the current
+Core document version, tab, space, close archive and finish registry before
+returning a plan.
+
+Startup and layout attachment require a Core integration. That integration
+must establish an exclusive recovery window with complete local inventory and
+positive evidence that each original process was lost. It must use trusted
+native executables directly, await native registration, and attach confirmed
+terminals only through a version-checked document write. A retained shell or
+an absent terminal alone cannot establish loss. Intentional exits and kills
+end recovery eligibility. An existing live identity is preserved. The launch reconciler writes a durable intent before attempting a
+launch and adopts only an exact owned, registered terminal. An uncertain intent
+requires reconciliation even if no terminal appears. A future integration must
+also define how a verified attachment and subsequent Core loss retire an old
+intent. Replacement recovery additionally requires source fencing, explicit
+destination designation, native sign-in and validation of staged backup and
+path mappings.
