@@ -81,16 +81,19 @@ resume arguments from identity. The same-host planner verifies the current
 Core document version, tab, space, close archive and finish registry before
 returning a plan.
 
-Startup and layout attachment require a Core integration. That integration
-must establish an exclusive recovery window with complete local inventory and
-positive evidence that each original process was lost. It must use trusted
-native executables directly, await native registration, and attach confirmed
-terminals only through a version-checked document write. A retained shell or
-an absent terminal alone cannot establish loss. Intentional exits and kills
-end recovery eligibility. An existing live identity is preserved. The launch reconciler writes a durable intent before attempting a
-launch and adopts only an exact owned, registered terminal. An uncertain intent
-requires reconciliation even if no terminal appears. A future integration must
-also define how a verified attachment and subsequent Core loss retire an old
-intent. Replacement recovery additionally requires source fencing, explicit
-destination designation, native sign-in and validation of staged backup and
-path mappings.
+The headless adapter handles same-host recovery during an exclusive startup
+window. It binds the checkpoint to the local Core identity and checks for
+loss at the original terminal address using Core's loss reason or its
+replacement of the original root process with a kept shell. The adapter
+preserves existing live sessions. It writes durable intents before launch
+and attachment, reuses only the exact registered terminal it owns, and
+attaches with the current document version. A version conflict leaves the
+newer layout intact. An uncertain launch with no matching terminal requires
+reconciliation before it can be retried.
+
+Enablement requires a startup caller that can establish the exclusive window.
+Checkpoints without Core and root-process evidence require a fresh complete
+backup. A later independent loss of a recovered terminal still needs intent
+rollover. Replacement recovery requires explicit destination designation,
+source fencing, separately enrolled native sign-in, and a verified staged
+backup with destination path mappings.

@@ -98,29 +98,41 @@ def state_lock(config):
         yield
 
 
+def core_rpc(config, method, **params):
+    if not config.herdr_command:
+        raise ValueError("Native Herdr Core command is unavailable")
+    request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    p = subprocess.run(
+        config.herdr_command,
+        input=json.dumps(request) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    reply = json.loads(p.stdout)
+    if reply.get("id") != 1 or "error" in reply or "result" not in reply:
+        raise ValueError(f"Native Herdr Core did not acknowledge {method}")
+    return reply["result"]
+
+
+def core_archive_path(config):
+    state = config.home / ".local/state"
+    if config.home == Path.home():
+        state = Path(os.environ.get("XDG_STATE_HOME", state))
+        return (
+            Path(os.environ.get("HERDR_NATIVE_STATE_DIR", state / "herdr-native")) / "archive.json"
+        )
+    return state / "herdr-native/archive.json"
+
+
 def core_snapshot(config):
     if not config.herdr_command:
         return {}, []
     result = {"source_home": str(config.home)}
-
-    def read(method, params):
-        request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-        p = subprocess.run(
-            config.herdr_command,
-            input=json.dumps(request) + "\n",
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=True,
-        )
-        reply = json.loads(p.stdout)
-        if reply.get("error"):
-            raise ValueError("Native Herdr inventory unavailable")
-        return reply["result"]
-
-    params = {"name": "herdr-app"}
-    result["doc.get"] = read("doc.get", params)
-    inventory = read("terminal.list", {"all": True})
+    core_id = core_rpc(config, "server.status").get("core", {}).get("id")
+    result["doc.get"] = core_rpc(config, "doc.get", name="herdr-app")
+    inventory = core_rpc(config, "terminal.list", all=True)
     terminals = inventory["terminals"]
     live = []
     for terminal in terminals:
@@ -141,12 +153,19 @@ def core_snapshot(config):
         for x in terminals
     ]
     for source, name in [
-        (config.home / ".local/state/herdr-native/archive.json", "archive"),
+        (core_archive_path(config), "archive"),
         (config.home / ".config/herdr/session.json", "legacy"),
     ]:
         if source.exists():
             result[name] = json.loads(source.read_text())
-    if inventory.get("hidden_finished") == 0 and result["doc.get"] == read("doc.get", params):
+    if (
+        isinstance(core_id, str)
+        and core_id
+        and inventory.get("hidden_finished") == 0
+        and result["doc.get"] == core_rpc(config, "doc.get", name="herdr-app")
+        and core_id == core_rpc(config, "server.status").get("core", {}).get("id")
+    ):
+        result["core_id"] = core_id
         result["_startup_inventory"] = terminals
     return result, live
 

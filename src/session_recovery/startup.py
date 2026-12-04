@@ -111,6 +111,9 @@ def make_checkpoint(config, herdr, inventory, manifests, selected):
 def _make_checkpoint(config, herdr, inventory, manifests, selected):
     document = herdr["doc.get"]
     tabs = index_tabs(document)
+    core_id = herdr["core_id"]
+    if not isinstance(core_id, str) or not core_id:
+        raise ValueError("Missing Core identity")
     closed = closed_tabs(herdr.get("archive", []))
     terminals = {t["address"]: t for t in inventory}
     if len(terminals) != len(inventory):
@@ -156,6 +159,10 @@ def _make_checkpoint(config, herdr, inventory, manifests, selected):
             if (
                 counts[identity] != 1
                 or not native_running(record, agent)
+                or type(record.get("created_ms")) is not int
+                or record["created_ms"] < 1
+                or type(record.get("pid")) is not int
+                or record["pid"] < 1
                 or not Path(cwd).is_absolute()
                 or manifest["key"] != key
                 or (agent == "pi" and sid != manifest["source_path"])
@@ -166,12 +173,15 @@ def _make_checkpoint(config, herdr, inventory, manifests, selected):
                 "id": sid,
                 "cwd": cwd,
                 "transcript": manifest["source_path"],
+                "created_ms": record["created_ms"],
+                "root_pid": record["pid"],
             }
     if not sessions:
         return None
     checkpoint = {
         "format": 1,
         "machine": config.machine,
+        "core_id": core_id,
         "source_home": str(config.home),
         "document": document,
         "sessions": sessions,

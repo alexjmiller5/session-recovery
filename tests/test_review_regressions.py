@@ -163,7 +163,9 @@ def test_live_pi_file_identity_protects_native_uuid(tmp_path, monkeypatch):
                 ]
             }
         )
-        return types.SimpleNamespace(stdout=json.dumps({"result": result}))
+        if method == "server.status":
+            result = {"core": {"id": "fixture-core"}}
+        return types.SimpleNamespace(stdout=json.dumps({"id": 1, "result": result}))
 
     monkeypatch.setattr("session_recovery.backup.subprocess.run", run)
     assert core_snapshot(c)[1] == [f"test/pi/{source.stem}"]

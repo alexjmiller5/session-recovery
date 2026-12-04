@@ -39,6 +39,8 @@ def terminal(config, address="t1", sid=SID, agent="codex"):
     return {
         "address": address,
         "state": "live",
+        "created_ms": 100,
+        "pid": 42,
         "reason": None,
         "labels": {
             "session.agent": agent,
@@ -76,10 +78,12 @@ def core(config, monkeypatch, tabs, terminals, version=3):
         request = json.loads(kwargs["input"])
         if request["method"] == "doc.get":
             value = document
+        elif request["method"] == "server.status":
+            value = {"core": {"id": "fixture-core"}}
         else:
             assert request["method"] == "terminal.list"
             value = {"terminals": terminals, "hidden_finished": 0}
-        return types.SimpleNamespace(stdout=json.dumps({"result": value}))
+        return types.SimpleNamespace(stdout=json.dumps({"id": request["id"], "result": value}))
 
     monkeypatch.setattr(subprocess, "run", run)
     return document
