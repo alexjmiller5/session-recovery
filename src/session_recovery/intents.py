@@ -28,6 +28,11 @@ def _spec_identity(spec):
     return agent, str(uuid.UUID(target))
 
 
+def intent_path(config, spec):
+    key = hashlib.sha256(json.dumps([config.machine, *_spec_identity(spec)]).encode()).hexdigest()
+    return config.state_dir / "resume-intents" / f"{key}.json"
+
+
 def _write_intent(path, intent):
     # Persist the intent before the adapter can issue terminal.run.
     atomic_json(path, intent, durable=True)
@@ -95,20 +100,34 @@ def resume_once(config, source_terminal, spec, core):
         return reconcile_resume(config, source_terminal, spec, core)
 
 
-def reconcile_resume(config, source_terminal, spec, core):
+def reconcile_resume(config, source_terminal, spec, core, *, rollover=None):
     """Reconcile an exact identity while the caller holds the state lock."""
     identity = _spec_identity(spec)
     if not LOCAL_TERMINAL.fullmatch(source_terminal):
         raise ValueError("Expected a local source terminal")
-    key = hashlib.sha256(json.dumps([config.machine, *identity]).encode()).hexdigest()
-    path = config.state_dir / "resume-intents" / f"{key}.json"
+    path = intent_path(config, spec)
     inventory = _read_inventory(core)
     lost = core.proves_loss(source_terminal) is True
     matches = _competing(inventory, identity, source_terminal, lost)
-    if path.exists():
-        intent = json.loads(path.read_text())
-        if intent["source"] != source_terminal or intent["spec"] != spec:
+    intent = json.loads(path.read_text()) if path.exists() else None
+    previous = []
+    if intent is not None and (intent["source"] != source_terminal or intent["spec"] != spec):
+        if (
+            intent.get("conflict")
+            or intent["spec"] != spec
+            or intent.get("terminal") != source_terminal
+            or not lost
+            or matches
+            or rollover is None
+            or not rollover(intent)
+        ):
             raise ValueError("Prior Core intent needs reconciliation")
+        previous = intent.get("previous", []) + [
+            {key: value for key, value in intent.items() if key != "previous"}
+        ]
+        intent = None
+
+    if intent is not None:
         address = _adopt(inventory, matches, intent, spec)
     else:
         if matches:
@@ -124,6 +143,8 @@ def reconcile_resume(config, source_terminal, spec, core):
             "token": token,
             "name": "resume-" + token[:25],
         }
+        if previous:
+            intent["previous"] = previous
         _write_intent(path, intent)
         ack = core.launch(intent["name"], token, spec)
         if not isinstance(ack, str) or not LOCAL_TERMINAL.fullmatch(ack):

@@ -83,7 +83,10 @@ def runtime(tmp_path, monkeypatch):
             case "terminal.get":
                 result = copy.deepcopy(next(t for t in terms if t["address"] == params["terminal"]))
             case "terminal.run":
-                resumed = terminal(config, "t4")
+                ordinal = len(mutations(calls, "terminal.run"))
+                resumed = terminal(config, f"t{3 + ordinal}")
+                resumed.update(created_ms=100 + ordinal, pid=80 + ordinal)
+                resumed["foreground"]["pid"] = resumed["pid"]
                 resumed.update(name=params["name"])
                 resumed["labels"]["recovery.intent"] = params["labels"]["recovery.intent"]
                 if modes.get("restart_during_launch"):
@@ -297,3 +300,109 @@ def test_core_respects_the_native_close_archive_override(runtime, monkeypatch):
     assert document == original
     assert not mutations(calls, "terminal.run")
     assert not mutations(calls, "doc.set")
+
+
+def next_loss(runtime, *, checkpoint_version=None):
+    config, _, layout, terms, _, modes = runtime
+    path = config.state_dir / CHECKPOINT
+    prior = json.loads(path.read_text())
+    terms[0].update(state="finished", foreground=None)
+    owned = terms[2]
+    registry = Registry(config.state_dir / "registry.json")
+    manifests = {}
+    for record in prior["sessions"].values():
+        key = f"{config.machine}/{record['agent']}/{record['id']}"
+        manifests[key] = {"key": key, "source_path": record["transcript"]}
+    unrelated = {**terms[1], "address": "t3", "labels": {}}
+    captured = {**layout, "version": checkpoint_version or layout["version"]}
+    fresh = make_checkpoint(
+        config,
+        {"doc.get": captured, "core_id": "fixture-core"},
+        [*terms, unrelated],
+        manifests,
+        registry.sessions,
+    )
+    assert fresh and fresh["checksum"] != prior["checksum"]
+    assert set(fresh["sessions"]) == {"t2", "t4"}
+    path.write_text(json.dumps(fresh))
+    owned.update(state="live", keep=True, reason="stopped_by_restart", pid=None, foreground=None)
+    modes["pid"] = 125
+
+
+def test_rollover_preserves_completed_attempt_and_launches_once_per_loss(runtime):
+    config, _, layout, _, calls, _ = runtime
+    assert startup(config)["terminals"] == {"t1": "t4"}
+    next_loss(runtime)
+    assert startup(config)["terminals"] == {"t4": "t5"}
+    assert startup(config)["terminals"] == {"t4": "t5"}
+    assert layout["version"] == 5
+    assert len(mutations(calls, "terminal.run")) == 2
+    assert len(mutations(calls, "doc.set")) == 2
+    (path,) = (config.state_dir / "resume-intents").glob("[0-9a-f]" * 64 + ".json")
+    current = json.loads(path.read_text())
+    assert current["terminal"] == "t5"
+    (previous,) = current["previous"]
+    assert previous["terminal"] == "t4"
+    assert previous["attachment"]["version"] == 4
+
+
+@pytest.mark.parametrize(
+    "issue", ["lost-ack", "stale-cas", "old-checkpoint", "legacy", "owner", "competing"]
+)
+def test_rollover_refuses_uncertain_or_competing_evidence(runtime, issue):
+    config, _, layout, terms, calls, modes = runtime
+    if issue == "lost-ack":
+        modes["after"] = True
+        with pytest.raises(subprocess.TimeoutExpired):
+            startup(config)
+        modes.clear()
+        # Same-generation readback may reconcile without authorizing a later loss.
+        assert startup(config)["terminals"] == {"t1": "t4"}
+    elif issue == "stale-cas":
+        modes["race"] = True
+        with pytest.raises(ValueError, match="doc.set"):
+            startup(config)
+        modes.clear()
+        layout["value"]["spaces"][0]["tabs"][0]["root"]["children"][0]["content"]["terminal"] = "t4"
+        layout["version"] += 1
+    else:
+        startup(config)
+    if issue == "legacy":
+        (path,) = (config.state_dir / "resume-intents").glob("[0-9a-f]" * 64 + ".json")
+        record = json.loads(path.read_text())
+        del record["attachment"]
+        path.write_text(json.dumps(record))
+    next_loss(runtime, checkpoint_version=3 if issue == "old-checkpoint" else None)
+    if issue == "owner":
+        terms[2]["labels"]["recovery.intent"] = "unexpected-owner"
+    if issue == "competing":
+        terms.append(terminal(config, "t6"))
+    before = copy.deepcopy(layout)
+    with pytest.raises(ValueError, match="reconciliation"):
+        startup(config)
+    assert layout == before
+    assert len(mutations(calls, "terminal.run")) == 1
+    assert len(mutations(calls, "doc.set")) == 1
+
+
+def test_rollover_refuses_when_acknowledgment_could_not_be_saved(runtime, monkeypatch):
+    from session_recovery import core_recovery
+
+    config, _, layout, _, calls, _ = runtime
+    write = core_recovery.atomic_json
+
+    def interrupt(path, value, **kwargs):
+        if "attachment" in value:
+            raise OSError("receipt persistence interrupted")
+        return write(path, value, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(core_recovery, "atomic_json", interrupt)
+        with pytest.raises(OSError, match="persistence interrupted"):
+            startup(config)
+    assert layout["version"] == 4
+    next_loss(runtime)
+    with pytest.raises(ValueError, match="reconciliation"):
+        startup(config)
+    assert len(mutations(calls, "terminal.run")) == 1
+    assert len(mutations(calls, "doc.set")) == 1

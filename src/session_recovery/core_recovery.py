@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from .backup import core_archive_path, core_rpc, state_lock
-from .intents import OWNER, reconcile_resume
+from .intents import OWNER, intent_path, reconcile_resume
 from .layout import leaves
 from .registry import atomic_json
 from .startup import CHECKPOINT, _plan_startup, closed_tabs, index_tabs, native_identity
@@ -66,7 +66,7 @@ class Core:
         self.terminals = {terminal["address"]: terminal for terminal in terminals}
         return terminals
 
-    def proves_loss(self, address):
+    def proves_loss(self, address, *, intent=None):
         source = self.checkpoint["sessions"][address]
         record = self.terminals.get(address)
         if (
@@ -85,7 +85,36 @@ class Core:
             and current.get("created_ms") == source["created_ms"]
             and native_identity(labels) == (source["agent"], source["id"])
             and labels.get("session.cwd") == source["cwd"]
+            and (
+                intent is None
+                or (labels.get(OWNER) == intent["token"] and current.get("name") == intent["name"])
+            )
             and _process_lost(current, source["root_pid"])
+        )
+
+    def allows_rollover(self, source, slot, intent):
+        attachment = intent.get("attachment")
+        if not isinstance(attachment, dict):
+            return False
+        checkpoint = self.checkpoint
+        owner_records = [
+            terminal["address"]
+            for terminal in self.terminals.values()
+            if terminal.get("name") == intent["name"]
+            or terminal["labels"].get(OWNER) == intent["token"]
+        ]
+        return (
+            owner_records == [source]
+            and attachment.get("core_id") == checkpoint["core_id"]
+            and attachment.get("checkpoint") != checkpoint["checksum"]
+            and bool(attachment.get("checkpoint"))
+            and type(attachment.get("version")) is int
+            and 1 <= attachment["version"] <= checkpoint["document"]["version"]
+            and attachment.get("slot") == slot
+            and attachment.get("terminal") == source
+            and attachment.get("created_ms") == checkpoint["sessions"][source]["created_ms"]
+            and attachment.get("token") == intent["token"]
+            and self.proves_loss(source, intent=intent)
         )
 
     def launch(self, name, token, spec):
@@ -119,6 +148,15 @@ def _retarget(document, replacements):
     return result
 
 
+def _slots(document):
+    return {
+        pane["content"]["terminal"]: [space, tab["id"], pane["id"]]
+        for space, tab in index_tabs(document).values()
+        for pane in leaves(tab["root"])
+        if pane["content"].get("terminal") is not None
+    }
+
+
 def _archive(config):
     try:
         return json.loads(core_archive_path(config).read_text())
@@ -144,12 +182,48 @@ def recover_startup(config):
             raise ValueError("Core startup layout was partially attached or changed")
         plan = _plan_startup(config, checkpoint, original, _archive(config))
 
+        planned_slots = _slots(original)
+        current_slots = _slots(current)
         replacements = {}
+        acknowledgments = []
         for tab in plan["tabs"]:
             for source, spec in tab["records"].items():
-                outcome = reconcile_resume(config, source, spec, core)
-                if outcome["state"] == "owned":
-                    replacements[source] = outcome["terminal"]
+                slot = planned_slots[source]
+                outcome = reconcile_resume(
+                    config,
+                    source,
+                    spec,
+                    core,
+                    rollover=lambda intent, source=source, slot=slot: core.allows_rollover(
+                        source, slot, intent
+                    ),
+                )
+                if outcome["state"] != "owned":
+                    continue
+                target = outcome["terminal"]
+                replacements[source] = target
+                if current_slots.get(source) != slot:
+                    continue
+                intent_file = intent_path(config, spec)
+                intent = json.loads(intent_file.read_text())
+                record = core.terminals[target]
+                created = record.get("created_ms")
+                if type(created) is not int or created < 1:
+                    raise ValueError("Core attachment terminal has no creation identity")
+                acknowledgments.append(
+                    (
+                        intent_file,
+                        intent,
+                        {
+                            "checkpoint": checkpoint["checksum"],
+                            "core_id": checkpoint["core_id"],
+                            "created_ms": created,
+                            "slot": slot,
+                            "terminal": target,
+                            "token": intent["token"],
+                        },
+                    )
+                )
 
         if any(replacements.get(source) != target for source, target in previous.items()):
             raise ValueError("Core attachment needs reconciliation")
@@ -170,4 +244,11 @@ def recover_startup(config):
         version = reply.get("version")
         if type(version) is not int or version != current["version"] + 1:
             raise ValueError("Core did not acknowledge the layout version")
+        core.require_identity()
+        for intent_file, intent, attachment in acknowledgments:
+            atomic_json(
+                intent_file,
+                {**intent, "attachment": {**attachment, "version": version}},
+                durable=True,
+            )
         return {"version": version, "terminals": replacements}

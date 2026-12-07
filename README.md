@@ -93,7 +93,11 @@ reconciliation before it can be retried.
 
 Enablement requires a startup caller that can establish the exclusive window.
 Checkpoints without Core and root-process evidence require a fresh complete
-backup. A later independent loss of a recovered terminal still needs intent
-rollover. Replacement recovery requires explicit destination designation,
+backup. After Core acknowledges attachment, the adapter saves its exact
+version and terminal ownership with the launch intent. A later loss can
+start a new attempt only when a fresh checkpoint identifies that terminal
+in its acknowledged slot and Core proves its process was lost. The new
+intent preserves the previous attempt. Older or uncertain receipts require
+manual reconciliation. Replacement recovery requires explicit destination designation,
 source fencing, separately enrolled native sign-in, and a verified staged
 backup with destination path mappings.
