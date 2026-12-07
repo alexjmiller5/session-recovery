@@ -91,10 +91,10 @@ def collect_workspaces(config, sessions):
 
 
 @contextmanager
-def state_lock(config):
+def state_lock(config, name="lock", *, blocking=False):
     config.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (config.state_dir / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (config.state_dir / name).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
 
@@ -171,7 +171,8 @@ def core_snapshot(config):
 
 
 def backup(config, baseline=False):
-    with state_lock(config):
+    # The collector owns the bundle cache and snapshot, not the session registry.
+    with state_lock(config, "backup.lock"):
         return _backup(config, baseline)
 
 
@@ -182,12 +183,9 @@ def _backup(config, baseline):
         raise ValueError("Existing repository without local registry: run recover-state first")
     registry = Registry(registry_path)
     sessions, errors = discover(config)
-    for session in sessions:
-        key = session.key(config.machine)
-        registry.observe(key, session.activity)
+    tasks = None
     try:
-        task_state = reconcile(registry, read_tasks(config))
-        errors.extend(task_state["errors"])
+        tasks = read_tasks(config)
     except (
         OSError,
         RuntimeError,
@@ -201,19 +199,23 @@ def _backup(config, baseline):
         errors.append("Task inventory unavailable; existing protection retained")
     try:
         herdr, live = core_snapshot(config)
-        for key, entry in registry.sessions.items():
-            entry["live"] = key in live
+        live = set(live)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         herdr = {}
+        live = None
         errors.append("Native Herdr inventory unavailable; previous live protection retained")
-    captured = set()
+    captured = {}
+    verified = {}
     for session in sessions:
         key = session.key(config.machine)
         try:
-            previous = registry.sessions[key].get("bundle")
-            bundle = capture(config, session, config.state_dir / previous if previous else None)
-            registry.sessions[key]["bundle"] = str(bundle.relative_to(config.state_dir))
-            captured.add(key)
+            previous = registry.sessions.get(key, {}).get("bundle")
+            captured[key] = capture(
+                config,
+                session,
+                config.state_dir / previous if previous else None,
+                verified=verified,
+            )
         except (
             OSError,
             RuntimeError,
@@ -224,6 +226,7 @@ def _backup(config, baseline):
             httpx.HTTPError,
         ) as exc:
             errors.append(f"{key}: {exc}")
+    dependencies = []
     native_db = config.home / ".codex/state_5.sqlite"
     if native_db.exists():
         con = sqlite3.connect(native_db.as_uri() + "?mode=ro", uri=True)
@@ -231,15 +234,9 @@ def _backup(config, baseline):
             if con.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='thread_spawn_edges'"
             ).fetchone():
-                for parent_id, child_id in con.execute(
+                dependencies = con.execute(
                     "SELECT parent_thread_id,child_thread_id FROM thread_spawn_edges"
-                ):
-                    parent = f"{config.machine}/codex/{parent_id}"
-                    child = f"{config.machine}/codex/{child_id}"
-                    if parent in registry.sessions:
-                        deps = registry.sessions[parent].setdefault("dependencies", [])
-                        if child not in deps:
-                            deps.append(child)
+                ).fetchall()
         finally:
             con.close()
     now = time.time()
@@ -251,7 +248,32 @@ def _backup(config, baseline):
         old_status.get("baseline_until", 0),
         now + 90 * 86400 if baseline or not old_status.get("last_success") else 0,
     )
-    registry.save()
+    with state_lock(config, blocking=True):
+        # Re-read under the write lock so an overlapping finish, pin or release survives.
+        registry = Registry(registry_path)
+        for session in sessions:
+            key = session.key(config.machine)
+            entry = registry.observe(key, session.activity)
+            if key in captured:
+                entry["bundle"] = str(captured[key].relative_to(config.state_dir))
+        if tasks is not None:
+            try:
+                task_state = reconcile(registry, tasks)
+                errors.extend(task_state["errors"])
+            except (ValueError, KeyError, TypeError) as exc:
+                task_state = {"missing": [], "errors": [type(exc).__name__]}
+                errors.append("Task inventory unavailable; existing protection retained")
+        if live is not None:
+            for key, entry in registry.sessions.items():
+                entry["live"] = key in live
+        for parent_id, child_id in dependencies:
+            parent = f"{config.machine}/codex/{parent_id}"
+            child = f"{config.machine}/codex/{child_id}"
+            if parent in registry.sessions:
+                children = registry.sessions[parent].setdefault("dependencies", [])
+                if child not in children:
+                    children.append(child)
+        registry.save()
     snapshot = config.state_dir / "snapshot"
     # Only this owned materialized view is rebuilt; original/immutable bundles remain.
     if snapshot.exists():
@@ -269,7 +291,7 @@ def _backup(config, baseline):
             continue
         source = config.state_dir / entry["bundle"]
         try:
-            manifest = verify_bundle(source)
+            manifest = verified[source] if source in verified else verify_bundle(source)
             if key in captured:
                 manifests[key] = manifest
         except (OSError, ValueError):
@@ -313,7 +335,8 @@ def _backup(config, baseline):
     if not summary.get("snapshot_id"):
         raise ValueError("Restic did not return a committed snapshot")
     if checkpoint:
-        atomic_json(config.state_dir / CHECKPOINT, checkpoint, durable=True)
+        with state_lock(config, blocking=True):
+            atomic_json(config.state_dir / CHECKPOINT, checkpoint, durable=True)
     status = {
         **coverage,
         "snapshot_id": summary["snapshot_id"],
@@ -329,7 +352,11 @@ def _backup(config, baseline):
 
 
 def recover_state(config, snapshot="latest"):
-    with state_lock(config), tempfile.TemporaryDirectory(dir=config.state_dir) as temporary:
+    with (
+        state_lock(config, "backup.lock"),
+        state_lock(config),
+        tempfile.TemporaryDirectory(dir=config.state_dir) as temporary,
+    ):
         root = Path(temporary)
         Restic(config).run(["restore", snapshot, "--target", str(root)])
         entries = json.loads((root / "registry.json").read_text())

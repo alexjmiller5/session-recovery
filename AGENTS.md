@@ -6,4 +6,6 @@ Python is used for streaming JSON and consistent SQLite backup APIs. Go is the r
 
 Use uv, pytest and Ruff. Tests first. Run just test and just check. State/config are user data in XDG directories, never the repository. Keep public code and fixtures free of personal paths, data and identifiers. Never delete protected bundles because their source disappeared. Native imports must not overwrite newer destination sessions. Never execute stored resume commands or restore authentication stores. Do not enable automatic pruning without verified restore evidence.
 
+Backup and registry recovery share a collector lock for the bundle cache and snapshot. Routine registry updates use a separate write lock. Backup reads files and uploads outside the registry lock, then uses the current registry for its short write transaction. Reuse bundle verification only within the same collection pass.
+
 The optional Soma adapter is an approved consumer of its supported task API. Its independently enrolled `session-recovery-v1` credential has only `tables:read:tasks:id/status/agent_sessions/deleted_at/hub_at`. Each collector has its own revocable credential in native secure storage. It never reads Soma's backing infrastructure or uses an administrator token. Rotation or deletion affects only that collector; repository data and other projects remain independent.

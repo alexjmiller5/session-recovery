@@ -129,7 +129,7 @@ def main():
                     result = plan_layout(document, args.tab, args.home, mappings)
             elif args.command in {"pin", "finish", "release"}:
                 key = args.key or f"{config.machine}/{args.agent}/{args.session}"
-                with state_lock(config):
+                with state_lock(config, blocking=True):
                     registry = Registry(config.state_dir / "registry.json")
                     if key not in registry.sessions:
                         raise ValueError("Unknown session identity; run backup first")

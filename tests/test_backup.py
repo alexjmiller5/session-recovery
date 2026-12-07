@@ -51,6 +51,67 @@ def test_failed_task_query_preserves_backup_and_blocks_cleanup(configured):
     assert result["errors"]
 
 
+def test_backup_allows_registry_writes_during_capture_and_upload(configured, monkeypatch):
+    from importlib import import_module
+
+    from session_recovery.registry import Registry
+
+    collector = import_module("session_recovery.backup")
+    c, _ = configured
+    source = write_session(c)
+    backup(c)
+    path = c.state_dir / "registry.json"
+    key = f"test/codex/{source.stem}"
+    source.touch()
+    capture = collector.capture
+    run = Restic.run
+
+    def finish_while_capturing(*args, **kwargs):
+        with collector.state_lock(c):
+            registry = Registry(path)
+            registry.finish(key, source.stat().st_mtime + 1)
+            registry.save()
+        return capture(*args, **kwargs)
+
+    def pin_while_uploading(restic, args, **kwargs):
+        if args[0] == "backup":
+            with pytest.raises(BlockingIOError):
+                backup(c)
+            with collector.state_lock(c):
+                registry = Registry(path)
+                assert registry.sessions[key]["finished_at"] is not None
+                registry.pin(key, True)
+                registry.save()
+        return run(restic, args, **kwargs)
+
+    monkeypatch.setattr(collector, "capture", finish_while_capturing)
+    monkeypatch.setattr(Restic, "run", pin_while_uploading)
+    backup(c)
+    entry = Registry(path).sessions[key]
+    assert entry["finished_at"] is not None
+    assert entry["pinned"]
+
+
+def test_unchanged_bundle_is_hashed_once_per_backup(configured, monkeypatch):
+    from collections import Counter
+    from importlib import import_module
+
+    c, _ = configured
+    write_session(c)
+    backup(c)
+    capture_module = import_module("session_recovery.capture")
+    digest = capture_module.digest
+    reads = Counter()
+
+    def track(path):
+        reads[path] += 1
+        return digest(path)
+
+    monkeypatch.setattr(capture_module, "digest", track)
+    backup(c)
+    assert reads and max(reads.values()) == 1
+
+
 def test_missing_registry_refuses_to_replace_existing_repository(configured):
     c, _ = configured
     write_session(c)

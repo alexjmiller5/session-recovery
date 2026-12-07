@@ -95,6 +95,9 @@ def read_tasks(config):
 
 def reconcile(registry, tasks):
     missing, errors, external = [], [], []
+    keys_by_identity = {}
+    for key in registry.sessions:
+        keys_by_identity.setdefault(tuple(key.split("/")[1:]), []).append(key)
     for task in tasks:
         if task.get("deleted_at") or not task.get("agent_sessions"):
             continue
@@ -109,7 +112,7 @@ def reconcile(registry, tasks):
             errors.append(f"Task {task['id']}: {exc}")
             continue
         for agent, sid in refs:
-            keys = [k for k in registry.sessions if k.split("/")[1:] == [agent, sid]]
+            keys = keys_by_identity.get((agent, sid), ())
             if not keys:
                 missing.append({"task_id": task["id"], "agent": agent, "native_id": sid})
             for key in keys:

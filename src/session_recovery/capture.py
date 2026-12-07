@@ -277,7 +277,7 @@ def copy_source(source, target, max_bytes):
     os.chmod(target, 0o600)
 
 
-def capture(config, session, previous=None):
+def capture(config, session, previous=None, *, verified=None):
     key = session.key(config.machine)
     identifier = hashlib.sha256(key.encode()).hexdigest()
     parent = config.state_dir / "bundles" / identifier
@@ -320,6 +320,8 @@ def capture(config, session, previous=None):
         ).encode()
     ).hexdigest()
     if prior and prior["signature"] == signature:
+        if verified is not None:
+            verified[previous] = prior
         return previous
     revision = uuid.uuid4().hex
     bundle = parent / revision
@@ -367,6 +369,8 @@ def capture(config, session, previous=None):
     }
     atomic_json(bundle / "manifest.json", manifest)
     verify_bundle(bundle)
+    if verified is not None:
+        verified[bundle] = manifest
     atomic_json(pointer, {"revision": revision, "signature": signature})
     return bundle
 

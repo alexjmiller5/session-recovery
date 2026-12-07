@@ -40,10 +40,12 @@ class Registry:
         entry = self.sessions.setdefault(key, {"activity": activity, "tasks": {}, "pinned": False})
         if activity > entry["activity"]:
             for task in entry["tasks"].values():
-                task["released_at"] = None
+                if task.get("released_at") is None or activity > task["released_at"]:
+                    task["released_at"] = None
             if entry.get("finished_at") is not None:
                 entry.setdefault("recovery_finished_at", entry["finished_at"])
-            entry["finished_at"] = None
+            if entry.get("finished_at") is None or activity > entry["finished_at"]:
+                entry["finished_at"] = None
             entry["activity"] = activity
         return entry
 
