@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from .registry import atomic_json
@@ -154,3 +155,17 @@ def verify_workspace(bundle):
             if hashlib.file_digest(stream, "sha256").hexdigest() != entry["sha256"]:
                 raise ValueError("Workspace checksum mismatch")
     return manifest
+
+
+def discover_git_roots(directory):
+    return [
+        str(child)
+        for child in directory.iterdir()
+        if not child.is_symlink()
+        and child.is_dir()
+        and ((child / ".git").is_file() or (child / ".git/HEAD").is_file())
+    ]
+
+
+if __name__ == "__main__":
+    print(json.dumps(discover_git_roots(Path(sys.argv[1]))))

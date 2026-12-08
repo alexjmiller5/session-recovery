@@ -8,6 +8,50 @@ from session_recovery.backup import backup, recover_state
 from session_recovery.restic import Restic
 
 
+def test_workspace_discovery_timeout_preserves_the_previous_bundle(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    collector = import_module("session_recovery.backup")
+    c = fixture_config(tmp_path)
+    blocked = tmp_path / "blocked"
+    healthy = tmp_path / "healthy"
+    for parent in (blocked, healthy):
+        root = parent / "worktree"
+        root.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / "unfinished.txt").write_text("unsaved work")
+    c.state_dir.mkdir(parents=True, exist_ok=True)
+    c.workspace_search_roots = [blocked, healthy]
+    previous, errors = collector.collect_workspaces(c, [])
+    assert not errors
+    old = next(entry for entry in previous.values() if entry["root"] == str(blocked / "worktree"))
+    (healthy / "worktree" / "unfinished.txt").write_text("new work")
+    real_run = subprocess.run
+
+    def run(argv, **kwargs):
+        if argv[0] == sys.executable and argv[-1] == str(blocked):
+            assert kwargs["timeout"] > 0
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        if argv[:3] == ["git", "-C", str(blocked / "worktree")]:
+            pytest.fail("folder already timed out")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(collector.subprocess, "run", run)
+    current, errors = collector.collect_workspaces(
+        c, [SimpleNamespace(cwd=str(blocked / "worktree"))]
+    )
+
+    assert errors == [f"Workspace search root unavailable: {blocked} (TimeoutExpired)"]
+    assert old in current.values()
+    updated = next(
+        entry for entry in current.values() if entry["root"] == str(healthy / "worktree")
+    )
+    assert (c.state_dir / updated["bundle"] / "files" / "unfinished.txt").read_text() == "new work"
+
+
 @pytest.fixture
 def configured(tmp_path, monkeypatch):
     monkeypatch.setenv("RESTIC_PASSWORD", "test-password-not-a-credential")

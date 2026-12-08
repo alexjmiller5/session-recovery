@@ -5,6 +5,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -27,19 +28,27 @@ def collect_workspaces(config, sessions):
     roots = {str(p): False for p in config.workspace_roots}
     roots.update({str(p): True for p in config.artifact_roots})
     errors = []
+    unavailable = []
     for directory in config.workspace_search_roots:
         try:
-            for child in directory.iterdir():
-                if (
-                    child.is_dir()
-                    and not child.is_symlink()
-                    and ((child / ".git").is_file() or (child / ".git/HEAD").is_file())
-                ):
-                    roots.setdefault(str(child), False)
-        except OSError:
-            errors.append(f"Workspace search root unavailable: {directory}")
+            result = subprocess.run(
+                [sys.executable, "-m", "session_recovery.workspace", str(directory)],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            for root in json.loads(result.stdout):
+                roots.setdefault(root, False)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            unavailable.append(directory.absolute())
+            errors.append(f"Workspace search root unavailable: {directory} ({type(exc).__name__})")
+
+    def under_unavailable_root(path):
+        return any(Path(path).absolute().is_relative_to(root) for root in unavailable)
+
     for cwd in {s.cwd for s in sessions if s.cwd}:
-        if Path(cwd).is_dir():
+        if not under_unavailable_root(cwd) and Path(cwd).is_dir():
             try:
                 result = subprocess.run(
                     ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
@@ -54,6 +63,8 @@ def collect_workspaces(config, sessions):
             if result.returncode == 0:
                 roots.setdefault(result.stdout.strip(), False)
     for root, artifacts in roots.items():
+        if under_unavailable_root(root):
+            continue
         source = Path(root)
         identifier = hashlib.sha256(root.encode()).hexdigest()
         if not source.is_dir() or config.state_dir.resolve().is_relative_to(source.resolve()):
