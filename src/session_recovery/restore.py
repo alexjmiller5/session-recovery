@@ -135,6 +135,8 @@ def import_bundle(bundle, home, mappings=None, transcript_only=False):
 
 
 def verify_snapshot(root):
+    from .rex_layout import SNAPSHOT as REX_SNAPSHOT
+    from .rex_layout import read_rex_layout
     from .workspace import verify_workspace
 
     entries = json.loads((root / "registry.json").read_text())
@@ -148,4 +150,7 @@ def verify_snapshot(root):
     workspaces = list((root / "workspaces").glob("*"))
     for workspace in workspaces:
         verify_workspace(workspace)
-    return {"verified_sessions": len(entries), "verified_workspaces": len(workspaces)}
+    result = {"verified_sessions": len(entries), "verified_workspaces": len(workspaces)}
+    if (root / REX_SNAPSHOT).exists():
+        result["verified_rex_sessions"] = len(read_rex_layout(root).sessions)
+    return result

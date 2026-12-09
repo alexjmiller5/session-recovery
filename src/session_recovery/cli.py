@@ -16,6 +16,7 @@ from .maintenance import check, drill, maintenance
 from .registry import Registry, atomic_json
 from .restic import Restic
 from .restore import import_bundle, verify_snapshot
+from .rex_layout import read_rex_layout, recreate_rex_session
 
 
 def main():
@@ -54,6 +55,11 @@ def main():
     layout.add_argument("--home", type=Path, default=Path.home())
     layout.add_argument("--map", action="append", default=[])
     layout.add_argument("--apply", action="store_true")
+    rex = sub.add_parser("rex-layout", help="Preview or explicitly recreate a saved Rex session")
+    rex.add_argument("snapshot", type=Path)
+    rex.add_argument("--session", help="Exact saved session ID")
+    rex.add_argument("--server", help="Explicit destination Rex server")
+    rex.add_argument("--apply", action="store_true")
     for name in ["finish", "pin", "release"]:
         action = sub.add_parser(name)
         action.add_argument("key", nargs="?")
@@ -130,6 +136,26 @@ def main():
                     result = reopen_layout(document, args.tab, args.space, args.home, mappings)
                 else:
                     result = plan_layout(document, args.tab, args.home, mappings)
+            elif args.command == "rex-layout":
+                archive = read_rex_layout(args.snapshot)
+                if args.apply and (not args.session or not args.server):
+                    raise ValueError("Select an exact saved Rex session and explicit target server")
+                if args.session:
+                    matches = [
+                        session
+                        for session in archive.sessions
+                        if session.session_id == args.session
+                    ]
+                    if len(matches) != 1:
+                        raise ValueError("Select exactly one saved Rex session")
+                    session = matches[0]
+                    result = (
+                        recreate_rex_session(config.rex_command or ["rex"], args.server, session)
+                        if args.apply
+                        else session.model_dump(mode="json")
+                    )
+                else:
+                    result = archive.model_dump(mode="json")
             elif args.command in {"pin", "finish", "release"}:
                 key = args.key or f"{config.machine}/{args.agent}/{args.session}"
                 with state_lock(config, blocking=True):

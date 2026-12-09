@@ -1,6 +1,6 @@
 # Session Recovery
 
-Encrypted offsite recovery for Claude Code, Codex, Pi and native Herdr conversations. Restic stores native session bundles, task protection, attachments and unfinished work in any supported repository, including S3-compatible object storage.
+Encrypted offsite recovery for Claude Code, Codex, Pi, native Herdr conversations and Rex layouts. Restic stores native session bundles, task protection, attachments and unfinished work in any supported repository, including S3-compatible object storage.
 
 ## Install and configure
 
@@ -57,6 +57,30 @@ For recovery with a separately issued read-only storage credential, supply the s
 Restore to a new staging directory, inspect the manifest, then import selected sessions. Every staged bundle and workspace file is verified before success is reported. Existing conflicting destination files are refused. Use repeated `--map OLD=NEW` options to relocate external roots. Native clients own database schema creation; enroll/initialize them first. Incompatible database schemas refuse import before files are written; `--transcript-only` explicitly imports conversation files while leaving metadata staged for inspection. No saved shell commands execute during import. `recover-state` rebuilds the collector's protection state from offsite data. `drill` verifies an isolated archive restore; native conversation continuation must also be verified on the target agent version.
 
 The five-minute schedule runs only while the host is awake. Configure a dedicated external success heartbeat so machine loss is detectable independently of the machine. Weekly integrity checks and monthly archive restore drills are installed by the module. Set a separate `drill_heartbeat_command` in the supported user configuration to report a successful scheduled restore. The command runs after proof is saved. Use native secure storage for any credentials it needs. Task references from other hosts and external cloud conversations remain recorded for a cross-host coverage audit. Inspect `status` for adapter errors and unresolved task-linked sessions; upload success alone does not establish full coverage. Authentication stores and caches are excluded. This package does not back up unrelated personal application libraries.
+
+### Rex layouts
+
+Set `rex_command` to `["/absolute/path/to/rex"]` in the collector configuration to include
+Rex layouts in the same encrypted backups. For a server on a non-default socket, append
+`"--server", "/absolute/path/to/socket"` to the list. The collector uses the existing
+server and reports incomplete coverage if it is unavailable.
+
+After restoring to staging, preview available sessions and select an exact ID before
+creating a new session on the explicitly selected server:
+
+```sh
+session-recovery rex-layout /new/staging
+session-recovery rex-layout /new/staging --session <session-id>
+session-recovery rex-layout /new/staging --session <session-id> --server /path/to/rex.sock --apply
+```
+
+The restore keeps session and tab labels, tiled splits and ratios, pane labels and available
+working directories. It opens plain shells, using the target user's home when the original
+directory is unavailable. Plugin panes become plain shells and floating panes are omitted.
+Import conversation bundles separately and resume the selected native conversation by ID.
+The archive contains layout metadata only. Rex's own state and program restart rules
+continue to handle same-host restarts. A layout inventory failure leaves prior encrypted
+snapshots available.
 
 ## Develop
 

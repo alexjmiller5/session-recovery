@@ -27,6 +27,7 @@ class Config(BaseModel):
     tasks_url: str | None = None
     tasks_token_command: list[str] = []
     herdr_command: list[str] = ["hc", "connect"]
+    rex_command: list[str] = []
     workspace_roots: list[Path] = []
     workspace_search_roots: list[Path] = []
     artifact_roots: list[Path] = []

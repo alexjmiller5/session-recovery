@@ -17,6 +17,8 @@ import httpx
 from .capture import capture, discover, verify_bundle
 from .registry import Registry, atomic_json, protected_keys
 from .restic import Restic
+from .rex_layout import SNAPSHOT as REX_SNAPSHOT
+from .rex_layout import capture_rex_layout
 from .startup import CHECKPOINT, make_checkpoint
 from .tasks import UUID, read_tasks, reconcile
 from .workspace import capture_workspace, verify_workspace
@@ -323,6 +325,15 @@ def _backup(config, baseline):
             raise ValueError("Protected workspace unavailable; run recover-state before backup")
         verify_workspace(source)
         shutil.copytree(source, snapshot / "workspaces" / identifier, copy_function=os.link)
+    checkpoint = (
+        make_checkpoint(config, herdr, inventory, manifests, selected) if not errors else None
+    )
+    if config.rex_command:
+        try:
+            rex = capture_rex_layout(config.rex_command)
+            atomic_json(snapshot / REX_SNAPSHOT, rex.model_dump(mode="json"))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            errors.append("Rex layout inventory unavailable; consult an earlier snapshot")
     coverage = {
         "missing_task_sessions": task_state["missing"],
         "errors": errors,
@@ -332,9 +343,6 @@ def _backup(config, baseline):
         "baseline_until": baseline_until,
     }
     atomic_json(snapshot / "coverage.json", coverage)
-    checkpoint = (
-        make_checkpoint(config, herdr, inventory, manifests, selected) if not errors else None
-    )
     if checkpoint:
         atomic_json(snapshot / CHECKPOINT, checkpoint)
     output = restic.run(
