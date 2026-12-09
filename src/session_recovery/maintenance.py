@@ -1,4 +1,6 @@
 import json
+import logging
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -8,6 +10,8 @@ from .capture import verify_bundle
 from .registry import atomic_json
 from .restic import Restic
 from .workspace import verify_workspace
+
+logger = logging.getLogger(__name__)
 
 
 def verification(config, kind):
@@ -23,7 +27,7 @@ def check(config):
     return {"integrity": "passed"}
 
 
-def drill(config):
+def drill(config, *, scheduled=False):
     with tempfile.TemporaryDirectory(dir=config.state_dir) as temporary:
         root = Path(temporary)
         Restic(config).run(["restore", "latest", "--target", str(root)])
@@ -36,6 +40,13 @@ def drill(config):
         for workspace in (root / "workspaces").glob("*"):
             verify_workspace(workspace)
     verification(config, "restored_at")
+    if scheduled and config.drill_heartbeat_command:
+        try:
+            subprocess.run(
+                config.drill_heartbeat_command, check=True, capture_output=True, timeout=30
+            )
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("Scheduled restore heartbeat failed")
     return {"archive_restore": "passed", "sessions": len(registry)}
 
 

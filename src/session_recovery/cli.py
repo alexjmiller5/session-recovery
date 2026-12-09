@@ -70,7 +70,10 @@ def main():
                 help="Explicitly authorize eventual removal of this task association",
             )
     sub.add_parser("check")
-    sub.add_parser("drill")
+    restore_drill = sub.add_parser("drill")
+    restore_drill.add_argument(
+        "--scheduled", action="store_true", help="Send the configured scheduled restore heartbeat"
+    )
     maint = sub.add_parser("maintenance")
     maint.add_argument("--apply", action="store_true")
     credentials = sub.add_parser(
@@ -144,7 +147,9 @@ def main():
             elif args.command == "check":
                 result = check(config)
             elif args.command == "drill":
-                result = drill(config)
+                result = drill(
+                    config, scheduled=args.scheduled and not args.repository and not args.read_only
+                )
             elif args.command == "maintenance":
                 result = maintenance(config, args.apply)
             elif args.command == "list":

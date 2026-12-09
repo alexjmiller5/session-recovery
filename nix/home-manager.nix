@@ -6,7 +6,7 @@ let
   jobs = {
     backup = { args = [ "backup" ]; schedule = { StartInterval = cfg.interval; RunAtLoad = true; }; };
     check = { args = [ "check" ]; schedule.StartCalendarInterval = { Weekday = 0; Hour = 4; Minute = 15; }; };
-    drill = { args = [ "drill" ]; schedule.StartCalendarInterval = { Day = 1; Hour = 4; Minute = 45; }; };
+    drill = { args = [ "drill" "--scheduled" ]; schedule.StartCalendarInterval = { Day = 1; Hour = 4; Minute = 45; }; };
   };
 in {
   options.services.session-recovery = {
