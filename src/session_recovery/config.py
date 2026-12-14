@@ -39,6 +39,7 @@ class Config(BaseModel):
     heartbeat_command: list[str] = []
     coverage_heartbeat_command: list[str] = []
     coverage_failure_command: list[str] = []
+    integrity_backend_options: dict[str, str] = Field(default_factory=dict)
     integrity_heartbeat_command: list[str] = []
     drill_heartbeat_command: list[str] = []
     pruning_enabled: bool = False

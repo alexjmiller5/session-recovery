@@ -64,7 +64,9 @@ def test_integrity_uses_bounded_lock_wait_and_reports_only_verified_success(tmp_
         assert json.loads((tmp_path / "verification.json").read_text())["checked_at"] > 0
         calls.append(command)
 
-    config = SimpleNamespace(state_dir=tmp_path, integrity_heartbeat_command=["integrity"])
+    config = SimpleNamespace(
+        state_dir=tmp_path, integrity_heartbeat_command=["integrity"], integrity_backend_options={}
+    )
     monkeypatch.setattr(maintenance, "Restic", Restic)
     monkeypatch.setattr("subprocess.run", ping)
 
@@ -72,3 +74,10 @@ def test_integrity_uses_bounded_lock_wait_and_reports_only_verified_success(tmp_
     assert calls == [(["check", "--read-data-subset=5%", "--no-cache"], "15m")]
     maintenance.check(config, scheduled=True)
     assert calls[-2:] == [(["check", "--read-data-subset=5%", "--no-cache"], "15m"), ["integrity"]]
+
+    config.integrity_backend_options = {"s3.connections": "24"}
+    maintenance.check(config, scheduled=True)
+    assert calls[-2:] == [
+        (["check", "--read-data-subset=5%", "--no-cache", "--option", "s3.connections=24"], "15m"),
+        ["integrity"],
+    ]
