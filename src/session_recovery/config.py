@@ -37,6 +37,9 @@ class Config(BaseModel):
     restic: str = "restic"
     read_only: bool = False
     heartbeat_command: list[str] = []
+    coverage_heartbeat_command: list[str] = []
+    coverage_failure_command: list[str] = []
+    integrity_heartbeat_command: list[str] = []
     drill_heartbeat_command: list[str] = []
     pruning_enabled: bool = False
 

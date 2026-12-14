@@ -75,7 +75,10 @@ def main():
                 required=True,
                 help="Explicitly authorize eventual removal of this task association",
             )
-    sub.add_parser("check")
+    integrity_check = sub.add_parser("check")
+    integrity_check.add_argument(
+        "--scheduled", action="store_true", help="Send the configured scheduled integrity heartbeat"
+    )
     restore_drill = sub.add_parser("drill")
     restore_drill.add_argument(
         "--scheduled", action="store_true", help="Send the configured scheduled restore heartbeat"
@@ -171,7 +174,9 @@ def main():
                     registry.save()
                 result = {"session": key, "action": args.command}
             elif args.command == "check":
-                result = check(config)
+                result = check(
+                    config, scheduled=args.scheduled and not args.repository and not args.read_only
+                )
             elif args.command == "drill":
                 result = drill(
                     config, scheduled=args.scheduled and not args.repository and not args.read_only

@@ -1,29 +1,29 @@
 import json
-import logging
-import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from .backup import backup
+from .backup import backup, state_lock
 from .capture import verify_bundle
+from .heartbeat import send_heartbeat
 from .registry import atomic_json
 from .restic import Restic
 from .workspace import verify_workspace
 
-logger = logging.getLogger(__name__)
-
 
 def verification(config, kind):
     path = config.state_dir / "verification.json"
-    value = json.loads(path.read_text()) if path.exists() else {}
-    value[kind] = time.time()
-    atomic_json(path, value)
+    with state_lock(config, "verification.lock", blocking=True):
+        value = json.loads(path.read_text()) if path.exists() else {}
+        value[kind] = time.time()
+        atomic_json(path, value, durable=True)
 
 
-def check(config):
-    Restic(config).run(["check", "--read-data-subset=5%"])
+def check(config, *, scheduled=False):
+    Restic(config).run(["check", "--read-data-subset=5%"], retry_lock="15m")
     verification(config, "checked_at")
+    if scheduled:
+        send_heartbeat(config.integrity_heartbeat_command, "Scheduled integrity check")
     return {"integrity": "passed"}
 
 
@@ -40,13 +40,8 @@ def drill(config, *, scheduled=False):
         for workspace in (root / "workspaces").glob("*"):
             verify_workspace(workspace)
     verification(config, "restored_at")
-    if scheduled and config.drill_heartbeat_command:
-        try:
-            subprocess.run(
-                config.drill_heartbeat_command, check=True, capture_output=True, timeout=30
-            )
-        except (OSError, subprocess.SubprocessError):
-            logger.warning("Scheduled restore heartbeat failed")
+    if scheduled:
+        send_heartbeat(config.drill_heartbeat_command, "Scheduled restore")
     return {"archive_restore": "passed", "sessions": len(registry)}
 
 

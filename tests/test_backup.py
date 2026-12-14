@@ -300,3 +300,27 @@ def test_oversized_regular_artifact_still_reports_incomplete_coverage(configured
     c.max_file_bytes = 100
 
     assert not backup(c)["coverage_complete"]
+
+
+def test_coverage_heartbeat_requires_complete_snapshot(configured, tmp_path):
+    c, _ = configured
+    write_session(c)
+    snapshot = tmp_path / "snapshot-monitor"
+    coverage = tmp_path / "coverage-monitor"
+    degraded = tmp_path / "degraded-monitor"
+    c.heartbeat_command = ["/usr/bin/touch", str(snapshot)]
+    c.coverage_heartbeat_command = ["/usr/bin/touch", str(coverage)]
+    c.coverage_failure_command = ["/usr/bin/touch", str(degraded)]
+
+    assert backup(c)["coverage_complete"]
+    assert snapshot.exists()
+    assert coverage.exists()
+    assert not degraded.exists()
+
+    snapshot.unlink()
+    coverage.unlink()
+    c.tasks_command = ["/usr/bin/false"]
+    assert not backup(c)["coverage_complete"]
+    assert snapshot.exists()
+    assert not coverage.exists()
+    assert degraded.exists()

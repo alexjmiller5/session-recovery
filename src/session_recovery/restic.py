@@ -9,12 +9,14 @@ class Restic:
     def __init__(self, config):
         self.config = config
 
-    def run(self, args, cwd=None):
+    def run(self, args, cwd=None, *, retry_lock=None):
         operation = args[0]
         if self.config.read_only:
             if operation not in {"restore", "snapshots", "ls", "cat", "dump"}:
                 raise ValueError("Read-only repository mode refuses mutations")
             args = ["--no-lock", *args]
+        if retry_lock is not None:
+            args = ["--retry-lock", retry_lock, *args]
         env = dict(os.environ)
         for name, argv in self.config.environment_commands.items():
             if not name.replace("_", "").isalnum() or not name.isupper():

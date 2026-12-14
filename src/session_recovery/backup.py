@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 
 from .capture import capture, discover, verify_bundle
+from .heartbeat import send_heartbeat
 from .registry import Registry, atomic_json, protected_keys
 from .restic import Restic
 from .rex_layout import SNAPSHOT as REX_SNAPSHOT
@@ -359,14 +360,17 @@ def _backup(config, baseline):
     status = {
         **coverage,
         "snapshot_id": summary["snapshot_id"],
-        "last_success": now,
+        "last_success": time.time(),
         "coverage_complete": coverage["complete"],
         "protected": len(selected),
     }
     atomic_json(status_path, status)
     compact_cache(config, registry.sessions, workspaces)
-    if config.heartbeat_command:
-        subprocess.run(config.heartbeat_command, check=True, capture_output=True, timeout=30)
+    send_heartbeat(config.heartbeat_command, "Snapshot")
+    if status["coverage_complete"]:
+        send_heartbeat(config.coverage_heartbeat_command, "Coverage")
+    else:
+        send_heartbeat(config.coverage_failure_command, "Incomplete coverage")
     return status
 
 

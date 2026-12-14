@@ -48,3 +48,27 @@ def test_failed_restore_does_not_send_heartbeat(tmp_path, monkeypatch):
     monkeypatch.setattr("subprocess.run", ping)
     with pytest.raises(ValueError, match="restore failed"):
         maintenance.drill(config, scheduled=True)
+
+
+def test_integrity_uses_bounded_lock_wait_and_reports_only_verified_success(tmp_path, monkeypatch):
+    calls = []
+
+    class Restic:
+        def __init__(self, config):
+            pass
+
+        def run(self, args, *, retry_lock):
+            calls.append((args, retry_lock))
+
+    def ping(command, **options):
+        assert json.loads((tmp_path / "verification.json").read_text())["checked_at"] > 0
+        calls.append(command)
+
+    config = SimpleNamespace(state_dir=tmp_path, integrity_heartbeat_command=["integrity"])
+    monkeypatch.setattr(maintenance, "Restic", Restic)
+    monkeypatch.setattr("subprocess.run", ping)
+
+    maintenance.check(config)
+    assert calls == [(["check", "--read-data-subset=5%"], "15m")]
+    maintenance.check(config, scheduled=True)
+    assert calls[-2:] == [(["check", "--read-data-subset=5%"], "15m"), ["integrity"]]

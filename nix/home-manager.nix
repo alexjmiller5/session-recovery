@@ -5,7 +5,7 @@ let
   package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
   jobs = {
     backup = { args = [ "backup" ]; schedule = { StartInterval = cfg.interval; RunAtLoad = true; }; };
-    check = { args = [ "check" ]; schedule.StartCalendarInterval = { Weekday = 0; Hour = 4; Minute = 15; }; };
+    check = { args = [ "check" "--scheduled" ]; schedule.StartCalendarInterval = { Weekday = 0; Hour = 4; Minute = 15; }; };
     drill = { args = [ "drill" "--scheduled" ]; schedule.StartCalendarInterval = { Day = 1; Hour = 4; Minute = 45; }; };
   };
 in {
