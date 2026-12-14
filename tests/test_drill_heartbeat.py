@@ -69,6 +69,6 @@ def test_integrity_uses_bounded_lock_wait_and_reports_only_verified_success(tmp_
     monkeypatch.setattr("subprocess.run", ping)
 
     maintenance.check(config)
-    assert calls == [(["check", "--read-data-subset=5%"], "15m")]
+    assert calls == [(["check", "--read-data-subset=5%", "--no-cache"], "15m")]
     maintenance.check(config, scheduled=True)
-    assert calls[-2:] == [(["check", "--read-data-subset=5%"], "15m"), ["integrity"]]
+    assert calls[-2:] == [(["check", "--read-data-subset=5%", "--no-cache"], "15m"), ["integrity"]]

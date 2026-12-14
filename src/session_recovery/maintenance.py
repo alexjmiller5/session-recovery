@@ -20,7 +20,7 @@ def verification(config, kind):
 
 
 def check(config, *, scheduled=False):
-    Restic(config).run(["check", "--read-data-subset=5%"], retry_lock="15m")
+    Restic(config).run(["check", "--read-data-subset=5%", "--no-cache"], retry_lock="15m")
     verification(config, "checked_at")
     if scheduled:
         send_heartbeat(config.integrity_heartbeat_command, "Scheduled integrity check")
