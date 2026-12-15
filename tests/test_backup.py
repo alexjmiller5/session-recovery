@@ -324,3 +324,152 @@ def test_coverage_heartbeat_requires_complete_snapshot(configured, tmp_path):
     assert snapshot.exists()
     assert not coverage.exists()
     assert degraded.exists()
+
+
+def test_disk_full_retry_restores_last_workspace_without_piling_up(
+    configured, tmp_path, monkeypatch
+):
+    import errno
+
+    from session_recovery import workspace
+
+    c, _ = configured
+    root = tmp_path / "scratch"
+    root.mkdir()
+    c.artifact_roots = [root]
+    (root / "draft").write_text("original")
+    backup(c)
+    (root / "draft").write_text("changed")
+
+    def disk_full(source, target, **kwargs):
+        from pathlib import Path
+
+        Path(target).write_bytes(b"partial")
+        raise OSError(errno.ENOSPC, "disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(workspace.shutil, "copyfile", disk_full)
+
+        def unavailable(*args, **kwargs):
+            raise ValueError("upload unavailable")
+
+        patch.setattr(Restic, "run", unavailable)
+        for _ in range(2):
+            with pytest.raises(ValueError, match="upload unavailable"):
+                backup(c)
+            assert len(list((c.state_dir / "workspace-cache").glob("*/*"))) == 1
+    (root / "draft").unlink()
+    result = backup(c)
+    destination = tmp_path / "restored"
+    Restic(c).run(["restore", result["snapshot_id"], "--target", str(destination)])
+    assert next(destination.glob("workspaces/*/files/draft")).read_text() == "original"
+
+
+def test_workspace_index_failure_and_reuse(tmp_path, monkeypatch):
+    from importlib import import_module
+
+    collector = import_module("session_recovery.backup")
+    c = fixture_config(tmp_path)
+    root = tmp_path / "scratch"
+    root.mkdir()
+    c.artifact_roots = [root]
+    (root / "draft").write_text("original")
+    first, _ = collector.collect_workspaces(c, [])
+    old = c.state_dir / next(iter(first.values()))["bundle"]
+    (root / "new").write_text("next")
+    write = collector.atomic_json
+
+    def fail_index(path, value):
+        if path.name == "workspaces.json":
+            raise OSError("disk full")
+        write(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(collector, "atomic_json", fail_index)
+        with pytest.raises(OSError):
+            collector.collect_workspaces(c, [])
+    assert list((c.state_dir / "workspace-cache").glob("*/*")) == [old]
+    second, errors = collector.collect_workspaces(c, [])
+    assert not errors
+    new = c.state_dir / next(iter(second.values()))["bundle"]
+    assert (new / "files/draft").samefile(old / "files/draft")
+    (root / "draft").write_text("edited")
+    assert (new / "files/draft").read_text() == "original"
+
+
+def test_artifact_build_outputs_and_incomplete_capture(tmp_path):
+    from session_recovery.backup import collect_workspaces
+
+    c = fixture_config(tmp_path)
+    root = tmp_path / "scratch"
+    root.mkdir()
+    c.artifact_roots = [root]
+    c.max_file_bytes = 10
+    (root / "large").write_bytes(b"x" * 20)
+    assert collect_workspaces(c, [])[1]
+    assert not list((c.state_dir / "workspace-cache").glob("*/*"))
+    (root / "large").unlink()
+    for name in ["run.xcresult", "ModuleCache.noindex", "Build/Intermediates.noindex"]:
+        folder = root / name
+        folder.mkdir(parents=True)
+        (folder / "large").write_bytes(b"x" * 20)
+    (root / "work.swift").write_text("draft")
+    index, errors = collect_workspaces(c, [])
+    assert not errors
+    assert (c.state_dir / next(iter(index.values()))["bundle"] / "files/work.swift").exists()
+
+
+def test_swift_scratch_build_skips_generated_objects_only(tmp_path):
+    from session_recovery.backup import collect_workspaces
+
+    c = fixture_config(tmp_path)
+    root = tmp_path / "scratch"
+    c.artifact_roots = [root]
+    out = root / "work/out"
+    obj = out / "arm64-apple-macosx/debug/Module.build"
+    obj.mkdir(parents=True)
+    (obj / "main.swift.o").write_bytes(b"object")
+    (out / "build.db").write_bytes(b"db")
+    (out / "handoff.md").write_text("keep")
+    (root / "draft.build").mkdir()
+    (root / "draft.build/main.swift").write_text("source")
+    index, errors = collect_workspaces(c, [])
+    assert not errors
+    files = c.state_dir / next(iter(index.values()))["bundle"] / "files"
+    assert not (files / obj.relative_to(root) / "main.swift.o").exists()
+    assert (files / "work/out/handoff.md").is_file()
+    assert (files / "draft.build/main.swift").is_file()
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_interrupt_after_atomic_publish_preserves_cache(tmp_path, monkeypatch, native):
+    from importlib import import_module
+
+    from session_recovery.workspace import verify_workspace
+
+    module = import_module("session_recovery.capture" if native else "session_recovery.backup")
+    c = fixture_config(tmp_path)
+    root = tmp_path / "scratch"
+    root.mkdir()
+    (root / "work").write_text("draft")
+    c.artifact_roots = [root]
+    write_session(c)
+    write = module.atomic_json
+
+    def interrupt(path, value):
+        write(path, value)
+        if path.name in {"latest.json", "workspaces.json"}:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(module, "atomic_json", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        if native:
+            module.capture(c, module.discover(c)[0][0])
+        else:
+            module.collect_workspaces(c, [])
+    if native:
+        pointer = next(c.state_dir.glob("bundles/*/latest.json"))
+        module.verify_bundle(pointer.parent / json.loads(pointer.read_text())["revision"])
+    else:
+        index = json.loads((c.state_dir / "workspaces.json").read_text())
+        verify_workspace(c.state_dir / next(iter(index.values()))["bundle"])

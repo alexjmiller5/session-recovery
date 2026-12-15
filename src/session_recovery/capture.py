@@ -326,52 +326,56 @@ def capture(config, session, previous=None, *, verified=None):
     revision = uuid.uuid4().hex
     bundle = parent / revision
     bundle.mkdir(parents=True, mode=0o700)
-    (bundle / "files").mkdir(mode=0o700)
-    files = []
-    for n, (original, source) in enumerate(reads.items()):
-        if source.is_symlink():
-            raise ValueError(f"Symlink capture refused: {source}")
-        stored = f"files/{n:06d}"
-        copy_source(source, bundle / stored, config.max_file_bytes)
+    try:
+        (bundle / "files").mkdir(mode=0o700)
+        files = []
+        for n, (original, source) in enumerate(reads.items()):
+            if source.is_symlink():
+                raise ValueError(f"Symlink capture refused: {source}")
+            stored = f"files/{n:06d}"
+            copy_source(source, bundle / stored, config.max_file_bytes)
+            files.append(
+                {
+                    "source": original,
+                    "stored": stored,
+                    "size": (bundle / stored).stat().st_size,
+                    "sha256": digest(bundle / stored),
+                }
+            )
+        atomic_json(bundle / "metadata.json", metadata)
         files.append(
             {
-                "source": original,
-                "stored": stored,
-                "size": (bundle / stored).stat().st_size,
-                "sha256": digest(bundle / stored),
+                "source": "@metadata",
+                "stored": "metadata.json",
+                "size": (bundle / "metadata.json").stat().st_size,
+                "sha256": digest(bundle / "metadata.json"),
             }
         )
-    atomic_json(bundle / "metadata.json", metadata)
-    files.append(
-        {
-            "source": "@metadata",
-            "stored": "metadata.json",
-            "size": (bundle / "metadata.json").stat().st_size,
-            "sha256": digest(bundle / "metadata.json"),
+        manifest = {
+            "format": 1,
+            "adapter_version": 1,
+            "native_version": session.native_version,
+            "key": key,
+            "agent": session.agent,
+            "native_id": session.native_id,
+            "source_home": str(config.home),
+            "source_path": str(session.path),
+            "cwd": session.cwd,
+            "activity": session.activity,
+            "captured_at": time.time(),
+            "metadata": "metadata.json",
+            "files": files,
+            "signature": signature,
+            "carried_dependencies": sorted(carried),
         }
-    )
-    manifest = {
-        "format": 1,
-        "adapter_version": 1,
-        "native_version": session.native_version,
-        "key": key,
-        "agent": session.agent,
-        "native_id": session.native_id,
-        "source_home": str(config.home),
-        "source_path": str(session.path),
-        "cwd": session.cwd,
-        "activity": session.activity,
-        "captured_at": time.time(),
-        "metadata": "metadata.json",
-        "files": files,
-        "signature": signature,
-        "carried_dependencies": sorted(carried),
-    }
-    atomic_json(bundle / "manifest.json", manifest)
-    verify_bundle(bundle)
-    if verified is not None:
-        verified[bundle] = manifest
-    atomic_json(pointer, {"revision": revision, "signature": signature})
+        atomic_json(bundle / "manifest.json", manifest)
+        verify_bundle(bundle)
+        if verified is not None:
+            verified[bundle] = manifest
+        atomic_json(pointer, {"revision": revision, "signature": signature})
+    except Exception:
+        shutil.rmtree(bundle)
+        raise
     return bundle
 
 

@@ -26,6 +26,9 @@ from .workspace import capture_workspace, verify_workspace
 
 
 def collect_workspaces(config, sessions):
+    # Only the atomic index write publishes new revisions. Roll back this pass
+    # if the disk fills while writing the index itself.
+    pending = []
     index_path = config.state_dir / "workspaces.json"
     index = json.loads(index_path.read_text()) if index_path.exists() else {}
     roots = {str(p): False for p in config.workspace_roots}
@@ -75,15 +78,25 @@ def collect_workspaces(config, sessions):
             continue
         relative = f"workspace-cache/{identifier}/{uuid.uuid4().hex}"
         target = config.state_dir / relative
+        created = False
         try:
-            result = capture_workspace(source, target, config.max_file_bytes, artifacts)
+            previous = index.get(identifier)
+            prior_path = config.state_dir / previous["bundle"] if previous else None
+            prior = verify_workspace(prior_path) if previous else None
+            target.mkdir(parents=True, mode=0o700)
+            created = True
+            result = capture_workspace(
+                source,
+                target,
+                config.max_file_bytes,
+                artifacts,
+                previous=prior_path,
+                hashes={f["path"]: f["sha256"] for f in prior["files"]} if prior else {},
+            )
             if result["errors"]:
                 errors.append(f"Workspace incomplete: {root}: {result['errors'][:5]}")
             else:
-                previous = index.get(identifier)
                 if previous:
-                    prior_path = config.state_dir / previous["bundle"]
-                    prior = verify_workspace(prior_path)
                     current_paths = {f["path"] for f in result["files"]}
                     for entry in prior["files"]:
                         if entry["path"] not in current_paths:
@@ -94,13 +107,25 @@ def collect_workspaces(config, sessions):
                     result["files"].sort(key=lambda f: f["path"])
                     atomic_json(target / "workspace.json", result)
                     if result == prior:
-                        shutil.rmtree(target)
                         continue
                 verify_workspace(target)
                 index[identifier] = {"root": root, "bundle": relative}
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             errors.append(f"Workspace capture failed: {root} ({type(exc).__name__})")
-    atomic_json(index_path, index)
+        finally:
+            if created:
+                if index.get(identifier, {}).get("bundle") == relative:
+                    pending.append(target)
+                else:
+                    shutil.rmtree(target)
+    try:
+        atomic_json(index_path, index)
+    except OSError:
+        # Atomic replacement is the last I/O in a non-durable write. Never
+        # roll back on an asynchronous interrupt after publication.
+        for target in pending:
+            shutil.rmtree(target)
+        raise
     return index, errors
 
 

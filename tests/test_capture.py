@@ -118,3 +118,21 @@ def test_claude_subagents_and_file_history_are_in_bundle(tmp_path):
     sessions, _ = discover(c)
     m = verify_bundle(capture(c, sessions[0]))
     assert len([f for f in m["files"] if f["source"] != "@metadata"]) == 3
+
+
+def test_failed_native_copy_does_not_leave_partial_bundle(tmp_path, monkeypatch):
+    from importlib import import_module
+
+    module = import_module("session_recovery.capture")
+    c = fixture_config(tmp_path)
+    write_session(c)
+    session = discover(c)[0][0]
+
+    def fail(source, target, limit):
+        target.write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(module, "copy_source", fail)
+    with pytest.raises(OSError):
+        capture(c, session)
+    assert not list((c.state_dir / "bundles").glob("*/*/files"))

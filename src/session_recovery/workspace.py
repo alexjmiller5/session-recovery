@@ -46,7 +46,9 @@ def excluded(path):
     )
 
 
-def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False):
+def capture_workspace(
+    root: Path, destination: Path, limit: int, artifacts=False, *, previous=None, hashes=None
+):
     root = root.resolve()
     destination.mkdir(parents=True, exist_ok=True, mode=0o700)
     files = destination / "files"
@@ -63,7 +65,17 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
             for name in dirs[:]:
                 path = folder / name
                 relative = path.relative_to(root)
-                if excluded(relative) or path.is_symlink():
+                if (
+                    excluded(relative)
+                    or path.is_symlink()
+                    or name.endswith(".xcresult")
+                    or name in {"ModuleCache.noindex", "Intermediates.noindex", "Index.noindex"}
+                    or (
+                        name.endswith(".build")
+                        and folder.name in {"debug", "release"}
+                        and (folder.parent.parent / "build.db").is_file()
+                    )
+                ):
                     result["excluded"].append(str(relative))
                     dirs.remove(name)
             candidates.extend((folder / name).relative_to(root) for name in names)
@@ -127,13 +139,21 @@ def capture_workspace(root: Path, destination: Path, limit: int, artifacts=False
         before = source.stat()
         target = files / relative
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        shutil.copyfile(source, target)
-        os.chmod(target, 0o600)
+        # Link only verified, immutable cache files, never the editable source.
+        digest = None
+        if previous and hashes and str(relative) in hashes:
+            with source.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() == hashes[str(relative)]:
+                    digest = hashes[str(relative)]
+                    os.link(previous / "files" / relative, target)
+        if digest is None:
+            shutil.copyfile(source, target)
+            os.chmod(target, 0o600)
+            with target.open("rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
         after = source.stat()
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             result["errors"].append(str(relative))
-        with target.open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()
         result["files"].append({"path": str(relative), "sha256": digest})
     atomic_json(destination / "workspace.json", result)
     return result
