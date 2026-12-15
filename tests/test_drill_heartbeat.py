@@ -81,3 +81,20 @@ def test_integrity_uses_bounded_lock_wait_and_reports_only_verified_success(tmp_
         (["check", "--read-data-subset=5%", "--no-cache", "--option", "s3.connections=24"], "15m"),
         ["integrity"],
     ]
+
+
+@pytest.mark.parametrize(("operation", "hours"), [("check", 4), ("backup", 1)])
+def test_only_integrity_has_a_longer_timeout(tmp_path, monkeypatch, operation, hours):
+    def run(command, **options):
+        assert options["timeout"] == hours * 3600
+        return SimpleNamespace(returncode=0, stdout="")
+
+    config = SimpleNamespace(
+        read_only=False,
+        environment_commands={},
+        state_dir=tmp_path,
+        repository="repo",
+        restic="restic",
+    )
+    monkeypatch.setattr("subprocess.run", run)
+    maintenance.Restic(config).run([operation])

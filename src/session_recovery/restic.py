@@ -31,7 +31,7 @@ class Restic:
             env=env,
             capture_output=True,
             text=True,
-            timeout=3600,
+            timeout=4 * 3600 if operation == "check" else 3600,
             check=False,
         )
         if p.returncode:
