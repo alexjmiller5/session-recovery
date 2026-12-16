@@ -301,11 +301,13 @@ def capture(config, session, previous=None, *, verified=None):
                         metadata[db][table] = data
     reads = {str(p): p.resolve() if p.is_symlink() else p for p in sources}
     carried = {}
+    cached = {}
     if prior:
         for entry in prior["files"]:
             original = entry["source"]
             if original == "@metadata" or credential_path(Path(original), config.home):
                 continue
+            cached[original] = entry
             if original not in reads:
                 reads[original] = previous / entry["stored"]
                 carried[original] = entry["sha256"]
@@ -333,7 +335,16 @@ def capture(config, session, previous=None, *, verified=None):
             if source.is_symlink():
                 raise ValueError(f"Symlink capture refused: {source}")
             stored = f"files/{n:06d}"
-            copy_source(source, bundle / stored, config.max_file_bytes)
+            entry = cached.get(original)
+            if (
+                entry
+                and entry["size"] <= config.max_file_bytes
+                and source.stat().st_size == entry["size"]
+                and (original in carried or digest(source) == entry["sha256"])
+            ):
+                os.link(previous / entry["stored"], bundle / stored)
+            else:
+                copy_source(source, bundle / stored, config.max_file_bytes)
             files.append(
                 {
                     "source": original,

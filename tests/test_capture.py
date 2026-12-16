@@ -136,3 +136,31 @@ def test_failed_native_copy_does_not_leave_partial_bundle(tmp_path, monkeypatch)
     with pytest.raises(OSError):
         capture(c, session)
     assert not list((c.state_dir / "bundles").glob("*/*/files"))
+
+
+def test_session_reuses_only_unchanged_verified_files(tmp_path):
+    c = fixture_config(tmp_path)
+    p = write_session(c, "claude")
+    child = p.with_suffix("") / "subagents/child.jsonl"
+    child.parent.mkdir(parents=True)
+    child.write_text('{"text":"first"}\n')
+    session = discover(c)[0][0]
+
+    def child_copy(bundle):
+        return bundle / next(
+            f["stored"] for f in verify_bundle(bundle)["files"] if f["source"] == str(child)
+        )
+
+    original = child_copy(capture(c, session))
+    with p.open("a") as stream:
+        stream.write('{"text":"more"}\n')
+    second = child_copy(capture(c, session))
+    assert second.samefile(original)
+    assert not second.samefile(child)
+    child.write_text('{"text":"other"}\n')
+    third = child_copy(capture(c, session))
+    assert not third.samefile(original)
+    assert third.read_bytes() == child.read_bytes()
+    child.unlink()
+    assert child_copy(capture(c, session)).samefile(third)
+    assert original.read_text() == '{"text":"first"}\n'
