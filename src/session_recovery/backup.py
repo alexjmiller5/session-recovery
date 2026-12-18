@@ -22,7 +22,7 @@ from .rex_layout import SNAPSHOT as REX_SNAPSHOT
 from .rex_layout import capture_rex_layout
 from .startup import CHECKPOINT, make_checkpoint
 from .tasks import UUID, read_tasks, reconcile
-from .workspace import capture_workspace, verify_workspace
+from .workspace import capture_workspace, evicted, verify_workspace
 
 
 def collect_workspaces(config, sessions):
@@ -111,7 +111,12 @@ def collect_workspaces(config, sessions):
                 verify_workspace(target)
                 index[identifier] = {"root": root, "bundle": relative}
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            errors.append(f"Workspace capture failed: {root} ({type(exc).__name__})")
+            reason = (
+                "Git metadata not downloaded locally"
+                if evicted(source / ".git/HEAD")
+                else type(exc).__name__
+            )
+            errors.append(f"Workspace capture failed: {root} ({reason})")
         finally:
             if created:
                 if index.get(identifier, {}).get("bundle") == relative:
@@ -401,6 +406,7 @@ def _backup(config, baseline):
         "snapshot_id": summary["snapshot_id"],
         "last_success": time.time(),
         "coverage_complete": coverage["complete"],
+        "incomplete_runs": 0 if coverage["complete"] else old_status.get("incomplete_runs", 0) + 1,
         "protected": len(selected),
     }
     atomic_json(status_path, status)
@@ -408,7 +414,7 @@ def _backup(config, baseline):
     send_heartbeat(config.heartbeat_command, "Snapshot")
     if status["coverage_complete"]:
         send_heartbeat(config.coverage_heartbeat_command, "Coverage")
-    else:
+    elif status["incomplete_runs"] >= config.coverage_failure_threshold:
         send_heartbeat(config.coverage_failure_command, "Incomplete coverage")
     return status
 

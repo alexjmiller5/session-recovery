@@ -37,6 +37,14 @@ EXCLUDED_FILES = {
 }
 
 
+def evicted(path):
+    # A cloud file provider kept only a placeholder; reading it can fail instead of downloading.
+    try:
+        return bool(getattr(path.lstat(), "st_flags", 0) & 0x40000000)  # SF_DATALESS
+    except OSError:
+        return False
+
+
 def excluded(path):
     return (
         bool(set(path.parts) & EXCLUDED_DIRS)

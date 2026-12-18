@@ -473,3 +473,38 @@ def test_interrupt_after_atomic_publish_preserves_cache(tmp_path, monkeypatch, n
     else:
         index = json.loads((c.state_dir / "workspaces.json").read_text())
         verify_workspace(c.state_dir / next(iter(index.values()))["bundle"])
+
+
+def test_incomplete_coverage_alerts_after_the_configured_consecutive_runs(configured, tmp_path):
+    c, _ = configured
+    write_session(c)
+    degraded = tmp_path / "degraded-monitor"
+    c.coverage_failure_command = ["/usr/bin/touch", str(degraded)]
+    c.coverage_failure_threshold = 2
+    healthy = c.tasks_command
+    c.tasks_command = ["/usr/bin/false"]
+
+    assert backup(c)["incomplete_runs"] == 1
+    assert not degraded.exists()
+    assert backup(c)["incomplete_runs"] == 2
+    assert degraded.exists()
+
+    degraded.unlink()
+    c.tasks_command = healthy
+    assert backup(c)["incomplete_runs"] == 0
+    c.tasks_command = ["/usr/bin/false"]
+    assert backup(c)["incomplete_runs"] == 1
+    assert not degraded.exists()
+
+
+def test_cloud_evicted_git_metadata_is_reported_distinctly(configured, tmp_path, monkeypatch):
+    from session_recovery import backup as module
+
+    c, _ = configured
+    root = tmp_path / "evicted"
+    root.mkdir()
+    c.workspace_roots = [root]
+    monkeypatch.setattr(module, "evicted", lambda path: path == root / ".git/HEAD")
+
+    errors = backup(c)["errors"]
+    assert errors == [f"Workspace capture failed: {root} (Git metadata not downloaded locally)"]

@@ -11,12 +11,27 @@ import httpx
 from .backup import backup, recover_state, state_lock
 from .config import Config, config_path
 from .credentials import enroll, receive
+from .heartbeat import send_heartbeat
 from .layout import plan_layout, reopen_layout
 from .maintenance import check, drill, maintenance
 from .registry import Registry, atomic_json
 from .restic import Restic
 from .restore import import_bundle, verify_snapshot
 from .rex_layout import read_rex_layout, recreate_rex_session
+
+
+def failure_command(config, args, exc):
+    if config is None or args.repository or args.read_only:
+        return []
+    if args.command == "backup" and not isinstance(exc, BlockingIOError):
+        return config.failure_command
+    if args.command == "check" and args.scheduled:
+        return config.integrity_failure_command
+    if args.command == "drill" and args.scheduled:
+        return config.drill_failure_command
+    if args.command == "maintenance" and args.apply and config.pruning_enabled:
+        return config.maintenance_failure_command
+    return []
 
 
 def main():
@@ -93,6 +108,7 @@ def main():
     receiver = sub.add_parser("credential-receive", help=argparse.SUPPRESS)
     receiver.add_argument("socket", type=Path)
     args = parser.parse_args()
+    config = None
     try:
         if args.command == "credentials":
             result = enroll(json.load(sys.stdin), args.desktop)
@@ -183,6 +199,8 @@ def main():
                 )
             elif args.command == "maintenance":
                 result = maintenance(config, args.apply)
+                if args.apply and not args.repository:
+                    send_heartbeat(config.maintenance_heartbeat_command, "Maintenance")
             elif args.command == "list":
                 result = Registry(config.state_dir / "registry.json").sessions
             else:
@@ -199,6 +217,7 @@ def main():
         httpx.HTTPError,
     ) as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+        send_heartbeat(failure_command(config, args, exc), "Job failure")
         return 1
     return 0
 

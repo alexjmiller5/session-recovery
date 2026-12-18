@@ -37,11 +37,17 @@ class Config(BaseModel):
     restic: str = "restic"
     read_only: bool = False
     heartbeat_command: list[str] = []
+    failure_command: list[str] = []
     coverage_heartbeat_command: list[str] = []
     coverage_failure_command: list[str] = []
+    coverage_failure_threshold: int = Field(default=1, ge=1)
     integrity_backend_options: dict[str, str] = Field(default_factory=dict)
     integrity_heartbeat_command: list[str] = []
+    integrity_failure_command: list[str] = []
     drill_heartbeat_command: list[str] = []
+    drill_failure_command: list[str] = []
+    maintenance_heartbeat_command: list[str] = []
+    maintenance_failure_command: list[str] = []
     pruning_enabled: bool = False
     restic_cache_max_bytes: int = Field(default=2 * 1024**3, ge=0)
 
