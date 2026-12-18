@@ -6,6 +6,7 @@ let
   jobs = {
     backup = { args = [ "backup" ]; schedule = { StartInterval = cfg.interval; RunAtLoad = true; }; };
     check = { args = [ "check" "--scheduled" ]; schedule.StartCalendarInterval = { Weekday = 0; Hour = 4; Minute = 15; }; };
+    maintenance = { args = [ "maintenance" "--apply" ]; schedule.StartCalendarInterval = { Weekday = 0; Hour = 6; Minute = 15; }; };
     drill = { args = [ "drill" "--scheduled" ]; schedule.StartCalendarInterval = { Day = 1; Hour = 4; Minute = 45; }; };
   };
 in {

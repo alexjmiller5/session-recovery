@@ -5,3 +5,4 @@ __pycache__/
 .superpowers/
 result
 *.egg-info/
+.DS_Store

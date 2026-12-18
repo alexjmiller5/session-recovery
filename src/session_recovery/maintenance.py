@@ -73,7 +73,7 @@ def maintenance(config, apply=False):
     ]
     if not apply:
         return {"apply": False, "restic_args": args + ["--dry-run"]}
-    fresh = backup(config)
+    fresh = backup(config, blocking=True)
     if not fresh["coverage_complete"]:
         raise ValueError("Incomplete fresh discovery blocks maintenance")
     Restic(config).run(args + ["--prune"])

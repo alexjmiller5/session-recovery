@@ -43,6 +43,7 @@ class Config(BaseModel):
     integrity_heartbeat_command: list[str] = []
     drill_heartbeat_command: list[str] = []
     pruning_enabled: bool = False
+    restic_cache_max_bytes: int = Field(default=2 * 1024**3, ge=0)
 
     @classmethod
     def load(cls, path=None):

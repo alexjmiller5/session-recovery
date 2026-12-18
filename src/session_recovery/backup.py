@@ -209,10 +209,24 @@ def core_snapshot(config):
     return result, live
 
 
-def backup(config, baseline=False):
+def backup(config, baseline=False, blocking=False):
     # The collector owns the bundle cache and snapshot, not the session registry.
-    with state_lock(config, "backup.lock"):
-        return _backup(config, baseline)
+    with state_lock(config, "backup.lock", blocking=blocking):
+        status = _backup(config, baseline)
+        trim_restic_cache(config)
+        return status
+
+
+def trim_restic_cache(config):
+    # Restic regenerates its cache on demand; clearing it under the backup lock bounds growth.
+    cache = config.state_dir / "restic-cache"
+    if cache.is_symlink() or not cache.is_dir():
+        return 0
+    size = sum(f.lstat().st_size for f in cache.rglob("*") if f.is_file() and not f.is_symlink())
+    if size <= config.restic_cache_max_bytes:
+        return 0
+    shutil.rmtree(cache)
+    return size
 
 
 def _backup(config, baseline):
