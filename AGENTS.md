@@ -8,7 +8,7 @@ Use uv, pytest and Ruff. Tests first. Run just test and just check. State/config
 
 Backup and registry recovery share a collector lock for the bundle cache and snapshot. Routine registry updates use a separate write lock. Backup reads files and uploads outside the registry lock, then uses the current registry for its short write transaction. Reuse bundle verification only within the same collection pass.
 
-The `claude-to-codex` and `codex-to-claude` converters are stdlib-only and always write a freshly minted conversation ID.
+`session-recovery convert claude-to-codex|codex-to-claude` lives in `convert.py`: stdlib-only, needs no collector configuration, always writes a freshly minted conversation ID, and resolves the agent homes from `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
 
 Rex layout capture is opt-in. Archive only semantic fields from the official CLI. Recreate tiled layouts as plain shells in a fresh Rex session on an explicit server. Rex's native restart state stays under Rex's ownership.
 

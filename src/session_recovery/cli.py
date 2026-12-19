@@ -10,6 +10,7 @@ import httpx
 
 from .backup import backup, recover_state, state_lock
 from .config import Config, config_path
+from .convert import add_parser as add_convert_parser
 from .credentials import enroll, receive
 from .heartbeat import send_heartbeat
 from .maintenance import check, drill, maintenance
@@ -99,7 +100,11 @@ def main():
     credentials.add_argument("--desktop", action="store_true")
     receiver = sub.add_parser("credential-receive", help=argparse.SUPPRESS)
     receiver.add_argument("socket", type=Path)
+    add_convert_parser(sub)
     args = parser.parse_args()
+    if args.command == "convert":  # plain-text output, no collector configuration
+        args.run(args)
+        return 0
     config = None
     try:
         if args.command == "credentials":

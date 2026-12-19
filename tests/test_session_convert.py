@@ -1,4 +1,4 @@
-"""claude-to-codex and codex-to-claude: conversation survives, injected context does not."""
+"""session-recovery convert: conversation survives, injected context does not."""
 
 import glob
 import json
@@ -9,13 +9,14 @@ import tempfile
 from pathlib import Path
 
 
-def run(script, *args, home):
+def run(direction, *args, home, **env):
     out = subprocess.run(
-        [sys.executable, "-m", f"session_recovery.{script.replace('-', '_')}", *args],
+        [sys.executable, "-m", "session_recovery.cli", "convert", direction, *args],
         env={
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")},
             "HOME": home,
             "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+            **env,
         },
         text=True,
         capture_output=True,
@@ -191,3 +192,32 @@ def test_conversation_survives_injected_context_does_not():
         assert "rewound" not in record
         assert (archive / "image-1.png").read_bytes() == b"hi"
         assert len(list((archive / "raw").iterdir())) == 4
+
+
+def test_agent_homes_follow_the_environment():
+    with tempfile.TemporaryDirectory() as home:
+        claude, codex = os.path.join(home, "c-home"), os.path.join(home, "x-home")
+        src = Path(claude, "projects/-work/11111111-1111-4111-8111-111111111111.jsonl")
+        src.parent.mkdir(parents=True)
+        src.write_text(
+            json.dumps(
+                {"type": "user", "cwd": "/work", "message": {"role": "user", "content": "hello"}}
+            )
+            + "\n"
+        )
+        env = {"CLAUDE_CONFIG_DIR": claude, "CODEX_HOME": codex}
+        listed = subprocess.run(
+            [sys.executable, "-m", "session_recovery.cli", "convert", "claude-to-codex", "--list"],
+            env={**os.environ, "HOME": home, "PYTHONPATH": "src", **env},
+            cwd=Path(__file__).resolve().parents[1],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        assert "11111111" in listed, listed
+        codex_id = run("claude-to-codex", "--limit", "1", home=home, **env)
+        assert glob.glob(f"{codex}/sessions/*/*/*/rollout-*-{codex_id}.jsonl")
+        claude_id = run("codex-to-claude", codex_id, home=home, **env)
+        assert Path(claude, "projects/-work", f"{claude_id}.jsonl").exists()
+        assert Path(claude, "codex-imports", claude_id, "record.md").exists()
+        assert not Path(home, ".claude").exists() and not Path(home, ".codex").exists()

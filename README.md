@@ -60,7 +60,7 @@ The five-minute schedule runs only while the host is awake. Configure a dedicate
 
 ### Switch agents
 
-`claude-to-codex <transcript.jsonl>` ports a Claude Code conversation into a resumable Codex rollout; `codex-to-claude <thread-id|rollout.jsonl>` does the reverse. Each prints the new conversation ID; `--cwd` sets the destination root and `--list` shows candidates. Only conversation prose carries over; tool calls, results and thinking are dropped (`codex-to-claude` keeps them in a readable archive under `~/.claude/codex-imports/<id>/`).
+`session-recovery convert claude-to-codex <transcript.jsonl>` ports a Claude Code conversation into a resumable Codex rollout; `session-recovery convert codex-to-claude <thread-id|rollout.jsonl>` does the reverse. Each prints the new conversation ID; `--cwd` sets the destination root and `--list` shows candidates, newest first. Without arguments `claude-to-codex` ports every transcript, or the newest `--limit N`. Only conversation prose carries over; tool calls, results and thinking are dropped (`codex-to-claude` keeps them in a readable archive under `codex-imports/<id>/` in the Claude home). The agent homes are `CLAUDE_CONFIG_DIR` (default `~/.claude`) and `CODEX_HOME` (default `~/.codex`). No collector configuration is needed.
 
 ### Rex layouts
 

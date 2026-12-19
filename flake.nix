@@ -51,14 +51,10 @@
       packages = forAllSystems (pkgs: {
         default = let
           env = (mkPythonSet pkgs).mkVirtualEnv "session-recovery-env" workspace.deps.default;
-          bin = name: pkgs.writeShellApplication {
-            inherit name;
-            runtimeInputs = [ pkgs.restic pkgs.zstd pkgs.git ];
-            text = ''exec ${env}/bin/${name} "$@"'';
-          };
-        in pkgs.symlinkJoin {
+        in pkgs.writeShellApplication {
           name = "session-recovery";
-          paths = map bin [ "session-recovery" "claude-to-codex" "codex-to-claude" ];
+          runtimeInputs = [ pkgs.restic pkgs.zstd pkgs.git ];
+          text = ''exec ${env}/bin/session-recovery "$@"'';
         };
       });
 
@@ -67,8 +63,8 @@
       checks = forAllSystems (pkgs: {
         cli = pkgs.runCommand "session-recovery-cli" { } ''
           ${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/session-recovery --help
-          ${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/claude-to-codex --help
-          ${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/codex-to-claude --help
+          ${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/session-recovery convert claude-to-codex --help
+          ${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/session-recovery convert codex-to-claude --help
           touch $out
         '';
       });
