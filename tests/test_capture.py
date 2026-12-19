@@ -13,7 +13,6 @@ def fixture_config(tmp_path):
         home=tmp_path / "home",
         state_dir=tmp_path / "state",
         repository=str(tmp_path / "repo"),
-        herdr_command=[],
     )
 
 

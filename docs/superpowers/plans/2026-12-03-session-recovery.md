@@ -15,7 +15,7 @@
 - Adapt the mini-job template's Python packaging and Nix distribution. Replace its subscription watcher with a scheduled local backup command; no Soma subscription is needed for periodic filesystem capture.
 - Operate from the installed CLI and standard state/config locations. The application contains no knowledge of 1Password or operator machine paths.
 - Both Macs back up directly every five minutes while awake. Separate bucket-scoped credentials and independent repositories; use two project-owned R2 buckets if provider permissions cannot isolate repository prefixes.
-- Preserve native Claude/Codex/Pi formats, semantic Herdr layout, attachments and required workspace files. Never capture auth stores, cookies or Keychain databases.
+- Preserve native Claude/Codex/Pi formats, semantic Rex layout, attachments and required workspace files. Never capture auth stores, cookies or Keychain databases.
 - Task links are permanent protection until explicitly released. Completed tasks do not authorize release. Unknown/incomplete inputs fail closed for cleanup.
 - Carry last verified protected bundles forward if their local sources disappear. Rehydrate from offsite as necessary; no verified carry-forward means no pruning.
 - Thirty-day recent unlinked window; ninety-day grace after explicit release; ninety-day initial baseline; automatic deletion initially disabled. Snapshot history retains every snapshot for one day, hourly through seven days, daily through ninety days.
@@ -43,9 +43,9 @@
 
 ### Task 2: Native discovery and complete capture
 
-**Files:** `src/session_recovery/adapters/{claude,codex,pi,herdr,workspace}.py`, `src/session_recovery/capture.py`, `tests/test_capture.py`, `tests/test_adapters.py`.
+**Files:** `src/session_recovery/adapters/{claude,codex,pi,workspace}.py`, `src/session_recovery/capture.py`, `tests/test_capture.py`, `tests/test_adapters.py`.
 
-**Interfaces:** `discover(config) -> Inventory`; `capture(session, target) -> BundleManifest`; manifests record stable identity, schema/agent versions, activity, task links, dependency paths, checksums and coverage errors. Herdr uses supported Core reads, not mutable runtime files as a live-server image.
+**Interfaces:** `discover(config) -> Inventory`; `capture(session, target) -> BundleManifest`; manifests record stable identity, schema/agent versions, activity, task links, dependency paths, checksums and coverage errors.
 
 - [ ] Test complete JSONL boundaries, Claude subagents, Pi branches, archived Codex files, SQLite WAL-consistent exports, attachment closure, malformed/missing dependencies and unsafe paths.
 - [ ] Verify red tests, then implement streaming capture with session-scoped metadata and a credential exclusion boundary. Codex exports only permitted session tables/rows; detect unsupported schema changes explicitly.
@@ -72,7 +72,7 @@
 **Interfaces:** `restore(snapshot, selection, destination)` writes only staging and validates the manifest. `import_bundle(bundle, mappings)` rejects conflicts and uses tested native layouts. Maintenance emits an explicit dry-run before any approved forget/prune operation.
 
 - [ ] Test traversal/symlink attacks, wrong machine roots, mismatched hashes, existing newer sessions, fork conflicts, missing auth, unavailable task data and loss of a protected local bundle.
-- [ ] Implement explicit selective import and root mapping. No captured commands execute. Recreate Herdr tabs only when explicitly requested and verified native resume identities exist.
+- [ ] Implement explicit selective import and root mapping. No captured commands execute. Recreate Rex layouts only when explicitly requested.
 - [ ] Exercise clock-controlled retention with real Restic snapshots; prove protected bundles survive beyond ninety days and unreleased links block cleanup.
 - [ ] Implement integrity/restore-drill records and safe maintenance admission; deletion remains disabled by default. Run checks and commit/push.
 
@@ -88,7 +88,7 @@
 
 ### Task 6: Restore drill, external alerts and copier retirement
 
-**Files:** integration tests and operator recovery docs; optional project-owned cloud health check; old `home/herdr-takeover.nix` wiring and helper; agent lifecycle documentation.
+**Files:** integration tests and operator recovery docs; optional project-owned cloud health check; agent lifecycle documentation.
 
 - [ ] Test external heartbeat semantics: send success only after verified backup; fifteen-minute missed success alerts independently of the mini. Use a dedicated check on the existing monitoring provider if its supported API permits, otherwise provision the smallest owned cloud check. Laptop sleep is an explicit monitoring policy.
 - [ ] On the laptop, restore real Claude, Codex and Pi sessions from R2 without reading mini source files. Verify exact native IDs, final saved turns, attachment/branch dependencies, old task-linked material and an unfinished patch; preserve all newer destination work. Use isolated native sessions and clean up only the test sessions/files created by the drill.

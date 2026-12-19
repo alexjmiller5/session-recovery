@@ -12,7 +12,6 @@ from .backup import backup, recover_state, state_lock
 from .config import Config, config_path
 from .credentials import enroll, receive
 from .heartbeat import send_heartbeat
-from .layout import plan_layout, reopen_layout
 from .maintenance import check, drill, maintenance
 from .registry import Registry, atomic_json
 from .restic import Restic
@@ -63,13 +62,6 @@ def main():
     imp.add_argument("--home", type=Path, default=Path.home())
     imp.add_argument("--map", action="append", default=[], metavar="OLD=NEW")
     imp.add_argument("--transcript-only", action="store_true")
-    layout = sub.add_parser("layout", help="Preview or explicitly recreate one native Herdr tab")
-    layout.add_argument("snapshot", type=Path)
-    layout.add_argument("--tab", required=True)
-    layout.add_argument("--space")
-    layout.add_argument("--home", type=Path, default=Path.home())
-    layout.add_argument("--map", action="append", default=[])
-    layout.add_argument("--apply", action="store_true")
     rex = sub.add_parser("rex-layout", help="Preview or explicitly recreate a saved Rex session")
     rex.add_argument("snapshot", type=Path)
     rex.add_argument("--session", help="Exact saved session ID")
@@ -146,15 +138,6 @@ def main():
                     dict(x.split("=", 1) for x in args.map),
                     args.transcript_only,
                 )
-            elif args.command == "layout":
-                document = json.loads((args.snapshot / "herdr.json").read_text())
-                mappings = dict(x.split("=", 1) for x in args.map)
-                if args.apply:
-                    if not args.space:
-                        raise ValueError("Select an explicit target space")
-                    result = reopen_layout(document, args.tab, args.space, args.home, mappings)
-                else:
-                    result = plan_layout(document, args.tab, args.home, mappings)
             elif args.command == "rex-layout":
                 archive = read_rex_layout(args.snapshot)
                 if args.apply and (not args.session or not args.server):

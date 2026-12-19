@@ -1,6 +1,6 @@
 # Session Recovery
 
-Encrypted offsite recovery for Claude Code, Codex, Pi, native Herdr conversations and Rex layouts. Restic stores native session bundles, task protection, attachments and unfinished work in any supported repository, including S3-compatible object storage.
+Encrypted offsite recovery for Claude Code, Codex, Pi conversations and Rex layouts. Restic stores native session bundles, task protection, attachments and unfinished work in any supported repository, including S3-compatible object storage.
 
 ## Install and configure
 
@@ -38,7 +38,7 @@ macOS folder permissions are separate from credential enrollment. A background c
 
 ## Protection and retention
 
-Task links stay protected even after completion or cancellation. `finish --agent codex --session <uuid>` marks work done without releasing its task links. `pin <key>` adds manual protection. `release <key> --task <id> --yes` explicitly releases one association, with a ninety-day grace period. Only authorize release after the owner requests it. Other task links, manual pins, live sessions and resumed work still protect the conversation. Unknown/incomplete discovery blocks maintenance. Disappeared sources retain their last verified bundle.
+Task links stay protected even after completion or cancellation. `finish --agent codex --session <uuid>` marks work done without releasing its task links. `pin <key>` adds manual protection. `release <key> --task <id> --yes` explicitly releases one association, with a ninety-day grace period. Only authorize release after the owner requests it. Other task links, manual pins and resumed work still protect the conversation. Unknown/incomplete discovery blocks maintenance. Disappeared sources retain their last verified bundle.
 
 Unlinked inactive sessions remain selected for thirty days. The initial baseline stays selected for ninety days. Snapshot retention adds history after selection ends. Pruning is disabled by default; `maintenance` previews its operation, and `maintenance --apply` requires explicit configuration, recent verification evidence and complete fresh discovery. The module schedules `maintenance --apply` weekly after the integrity check; it refuses to prune until `pruning_enabled` is set. After each backup, the local Restic cache is cleared under the backup lock when it exceeds `restic_cache_max_bytes` (default 2 GiB); Restic downloads what it needs again. This is eventual backup retention, not immediate privacy erasure.
 
@@ -89,43 +89,3 @@ snapshots available.
 ## Develop
 
 Use `just test`, `just check`, `just fmt` and `just build`. Tests use synthetic data and a real local encrypted Restic repository. Set `TEST_RESTIC` to the installed Restic executable when it is not on PATH.
-
-### Native startup recovery checkpoint
-
-A complete backup with eligible native Herdr panes includes a versioned
-`herdr-resume.json` in its encrypted snapshot. After Restic acknowledges the
-snapshot, the collector also publishes the checkpoint separately in the local
-recovery state directory. An empty inventory, changing layout, unconfirmed
-native process, missing transcript, or incomplete backup leaves the last local
-checkpoint in place. The existing `herdr.json` remains available for manual
-layout recovery.
-
-Eligibility requires a local tab and a uniquely registered native identity
-with a confirmed foreground process and a freshly verified transcript bundle.
-Plain, remote, closed and finished panes are excluded. A recorded finish stays
-excluded after later transcript writes. Mixed tabs retain the eligible split
-structure. Plans use the exact saved working directory and generate native
-resume arguments from identity. The same-host planner verifies the current
-Core document version, tab, space, close archive and finish registry before
-returning a plan.
-
-The headless adapter handles same-host recovery during an exclusive startup
-window. It binds the checkpoint to the local Core identity and checks for
-loss at the original terminal address using Core's loss reason or its
-replacement of the original root process with a kept shell. The adapter
-preserves existing live sessions. It writes durable intents before launch
-and attachment, reuses only the exact registered terminal it owns, and
-attaches with the current document version. A version conflict leaves the
-newer layout intact. An uncertain launch with no matching terminal requires
-reconciliation before it can be retried.
-
-Enablement requires a startup caller that can establish the exclusive window.
-Checkpoints without Core and root-process evidence require a fresh complete
-backup. After Core acknowledges attachment, the adapter saves its exact
-version and terminal ownership with the launch intent. A later loss can
-start a new attempt only when a fresh checkpoint identifies that terminal
-in its acknowledged slot and Core proves its process was lost. The new
-intent preserves the previous attempt. Older or uncertain receipts require
-manual reconciliation. Replacement recovery requires explicit destination designation,
-source fencing, separately enrolled native sign-in, and a verified staged
-backup with destination path mappings.

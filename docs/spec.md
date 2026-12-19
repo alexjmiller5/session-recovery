@@ -8,7 +8,7 @@ When a session resumes or a released task reopens, the registry shall cancel rel
 
 When a source disappears, the collector shall retain its last verified bundle and dependencies.
 
-The collector shall back up recent unlinked sessions, native Herdr layout metadata, configured scratch artifacts and unfinished Git working files.
+The collector shall back up recent unlinked sessions, opt-in Rex layout metadata, configured scratch artifacts and unfinished Git working files.
 
 When discovery is incomplete, the collector shall report the gap and refuse destructive maintenance.
 
@@ -18,7 +18,7 @@ The restore command shall write to new staging and verify bundle and workspace i
 
 The import command shall preflight native database compatibility and refuse conflicting destination files.
 
-The layout command shall require restored native identities and an explicit destination space before launching known resume commands.
+The rex-layout command shall require an exact saved session and an explicit destination server before recreating a layout.
 
 The package shall provide generic configuration, native secure credential enrollment and a declarative Home Manager schedule.
 

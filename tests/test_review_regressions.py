@@ -135,42 +135,6 @@ def test_corrupt_compressed_transcript_is_not_verified(tmp_path):
         capture(c, sessions[0])
 
 
-def test_live_pi_file_identity_protects_native_uuid(tmp_path, monkeypatch):
-    import types
-
-    from session_recovery.backup import core_snapshot
-
-    c = fixture_config(tmp_path)
-    source = write_session(c, "pi")
-    c.herdr_command = ["core"]
-
-    def run(argv, **kwargs):
-        method = json.loads(kwargs["input"])["method"]
-        result = (
-            {"value": {"spaces": []}}
-            if method == "doc.get"
-            else {
-                "terminals": [
-                    {
-                        "address": "t1",
-                        "state": "live",
-                        "labels": {
-                            "session.agent": "pi",
-                            "session.id": str(source),
-                            "session.file": str(source),
-                        },
-                    }
-                ]
-            }
-        )
-        if method == "server.status":
-            result = {"core": {"id": "fixture-core"}}
-        return types.SimpleNamespace(stdout=json.dumps({"id": 1, "result": result}))
-
-    monkeypatch.setattr("session_recovery.backup.subprocess.run", run)
-    assert core_snapshot(c)[1] == [f"test/pi/{source.stem}"]
-
-
 def test_slow_workspace_probe_does_not_abort_native_backup(tmp_path, monkeypatch):
     from session_recovery.backup import collect_workspaces
     from session_recovery.capture import Session

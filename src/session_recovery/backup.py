@@ -20,8 +20,7 @@ from .registry import Registry, atomic_json, protected_keys
 from .restic import Restic
 from .rex_layout import SNAPSHOT as REX_SNAPSHOT
 from .rex_layout import capture_rex_layout
-from .startup import CHECKPOINT, make_checkpoint
-from .tasks import UUID, read_tasks, reconcile
+from .tasks import read_tasks, reconcile
 from .workspace import capture_workspace, evicted, verify_workspace
 
 
@@ -142,78 +141,6 @@ def state_lock(config, name="lock", *, blocking=False):
         yield
 
 
-def core_rpc(config, method, **params):
-    if not config.herdr_command:
-        raise ValueError("Native Herdr Core command is unavailable")
-    request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    p = subprocess.run(
-        config.herdr_command,
-        input=json.dumps(request) + "\n",
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=True,
-    )
-    reply = json.loads(p.stdout)
-    if reply.get("id") != 1 or "error" in reply or "result" not in reply:
-        raise ValueError(f"Native Herdr Core did not acknowledge {method}")
-    return reply["result"]
-
-
-def core_archive_path(config):
-    state = config.home / ".local/state"
-    if config.home == Path.home():
-        state = Path(os.environ.get("XDG_STATE_HOME", state))
-        return (
-            Path(os.environ.get("HERDR_NATIVE_STATE_DIR", state / "herdr-native")) / "archive.json"
-        )
-    return state / "herdr-native/archive.json"
-
-
-def core_snapshot(config):
-    if not config.herdr_command:
-        return {}, []
-    result = {"source_home": str(config.home)}
-    core_id = core_rpc(config, "server.status").get("core", {}).get("id")
-    result["doc.get"] = core_rpc(config, "doc.get", name="herdr-app")
-    inventory = core_rpc(config, "terminal.list", all=True)
-    terminals = inventory["terminals"]
-    live = []
-    for terminal in terminals:
-        labels = terminal.get("labels", {})
-        if terminal.get("state", "live") == "live" and labels.get("session.id"):
-            sid = labels["session.id"]
-            if labels.get("session.agent") == "pi":
-                match = UUID.search(Path(labels.get("session.file") or sid).name)
-                if match:
-                    sid = match.group()
-            live.append(f"{config.machine}/{labels.get('session.agent')}/{sid}")
-    # Keep semantic labels and document only, not runtime process/environment records.
-    result["sessions"] = [
-        {
-            "terminal": x["address"],
-            "labels": {k: v for k, v in x.get("labels", {}).items() if k.startswith("session.")},
-        }
-        for x in terminals
-    ]
-    for source, name in [
-        (core_archive_path(config), "archive"),
-        (config.home / ".config/herdr/session.json", "legacy"),
-    ]:
-        if source.exists():
-            result[name] = json.loads(source.read_text())
-    if (
-        isinstance(core_id, str)
-        and core_id
-        and inventory.get("hidden_finished") == 0
-        and result["doc.get"] == core_rpc(config, "doc.get", name="herdr-app")
-        and core_id == core_rpc(config, "server.status").get("core", {}).get("id")
-    ):
-        result["core_id"] = core_id
-        result["_startup_inventory"] = terminals
-    return result, live
-
-
 def backup(config, baseline=False, blocking=False):
     # The collector owns the bundle cache and snapshot, not the session registry.
     with state_lock(config, "backup.lock", blocking=blocking):
@@ -255,13 +182,6 @@ def _backup(config, baseline):
     ) as exc:
         task_state = {"missing": [], "errors": [type(exc).__name__]}
         errors.append("Task inventory unavailable; existing protection retained")
-    try:
-        herdr, live = core_snapshot(config)
-        live = set(live)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        herdr = {}
-        live = None
-        errors.append("Native Herdr inventory unavailable; previous live protection retained")
     captured = {}
     verified = {}
     for session in sessions:
@@ -321,9 +241,9 @@ def _backup(config, baseline):
             except (ValueError, KeyError, TypeError) as exc:
                 task_state = {"missing": [], "errors": [type(exc).__name__]}
                 errors.append("Task inventory unavailable; existing protection retained")
-        if live is not None:
-            for key, entry in registry.sessions.items():
-                entry["live"] = key in live
+        for entry in registry.sessions.values():
+            # No terminal reports live sessions any more; drop stale protection flags.
+            entry.pop("live", None)
         for parent_id, child_id in dependencies:
             parent = f"{config.machine}/codex/{parent_id}"
             child = f"{config.machine}/codex/{child_id}"
@@ -339,7 +259,6 @@ def _backup(config, baseline):
     snapshot.mkdir(mode=0o700)
     (snapshot / "bundles").mkdir(mode=0o700)
     selected = {}
-    manifests = {}
     protection = protected_keys(registry.sessions, now, config.recent_days, config.release_days)
     for key, entry in registry.sessions.items():
         if key not in protection and now > baseline_until and not errors:
@@ -349,9 +268,8 @@ def _backup(config, baseline):
             continue
         source = config.state_dir / entry["bundle"]
         try:
-            manifest = verified[source] if source in verified else verify_bundle(source)
-            if key in captured:
-                manifests[key] = manifest
+            if source not in verified:
+                verify_bundle(source)
         except (OSError, ValueError):
             # Loss of a cached bundle must not convert permanent protection into expiry.
             raise ValueError(
@@ -362,17 +280,12 @@ def _backup(config, baseline):
         shutil.copytree(source, target, copy_function=os.link)
         selected[key] = {**entry, "bundle": f"bundles/{identifier}"}
     atomic_json(snapshot / "registry.json", selected)
-    inventory = herdr.pop("_startup_inventory", None)
-    atomic_json(snapshot / "herdr.json", herdr)
     for identifier, entry in workspaces.items():
         source = config.state_dir / entry["bundle"]
         if not source.is_dir():
             raise ValueError("Protected workspace unavailable; run recover-state before backup")
         verify_workspace(source)
         shutil.copytree(source, snapshot / "workspaces" / identifier, copy_function=os.link)
-    checkpoint = (
-        make_checkpoint(config, herdr, inventory, manifests, selected) if not errors else None
-    )
     if config.rex_command:
         try:
             rex = capture_rex_layout(config.rex_command)
@@ -388,8 +301,6 @@ def _backup(config, baseline):
         "baseline_until": baseline_until,
     }
     atomic_json(snapshot / "coverage.json", coverage)
-    if checkpoint:
-        atomic_json(snapshot / CHECKPOINT, checkpoint)
     output = restic.run(
         ["backup", "--json", "--host", config.machine, "--tag", "session-recovery", "."],
         cwd=snapshot,
@@ -398,9 +309,6 @@ def _backup(config, baseline):
     summary = next((x for x in reversed(summaries) if x.get("message_type") == "summary"), {})
     if not summary.get("snapshot_id"):
         raise ValueError("Restic did not return a committed snapshot")
-    if checkpoint:
-        with state_lock(config, blocking=True):
-            atomic_json(config.state_dir / CHECKPOINT, checkpoint, durable=True)
     status = {
         **coverage,
         "snapshot_id": summary["snapshot_id"],

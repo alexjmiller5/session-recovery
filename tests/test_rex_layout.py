@@ -62,7 +62,6 @@ else:
     assert cli("backup")["coverage_complete"]
     staged = tmp_path / "staged"
     assert cli("restore", str(staged))["verified_rex_sessions"] == 1
-    assert (staged / "herdr.json").exists()
     layout_file = staged / "rex.json"
     document = json.loads(layout_file.read_text())
     assert "secret-command" not in layout_file.read_text()

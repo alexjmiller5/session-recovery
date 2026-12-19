@@ -70,7 +70,7 @@ class Registry:
 
 
 def eligible(session, now, recent_days=30, release_days=90):
-    if session.get("pinned") or session.get("live"):
+    if session.get("pinned"):
         return False
     if now - session["activity"] < recent_days * DAY:
         return False
