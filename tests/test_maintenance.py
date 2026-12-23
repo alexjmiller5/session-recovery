@@ -55,3 +55,18 @@ def test_scheduled_maintenance_waits_for_running_backup(tmp_path, mocker):
     mocker.patch.object(m, "check")
     assert time.time() and m.maintenance(c, apply=True) == {"pruned": True}
     fresh.assert_called_once_with(c, blocking=True)
+
+
+def test_maintenance_clears_stale_locks_before_pruning(tmp_path, mocker):
+    from session_recovery import maintenance as m
+
+    c = fixture_config(tmp_path)
+    c.pruning_enabled = True
+    m.verification(c, "checked_at")
+    m.verification(c, "restored_at")
+    mocker.patch.object(m, "backup", return_value={"coverage_complete": True})
+    restic = mocker.patch.object(m, "Restic")
+    mocker.patch.object(m, "check")
+    m.maintenance(c, apply=True)
+    operations = [call.args[0][0] for call in restic.return_value.run.call_args_list]
+    assert operations == ["unlock", "forget"]
