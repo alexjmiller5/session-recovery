@@ -30,7 +30,9 @@ in {
         EnvironmentVariables = {
           PATH = "${config.home.profileDirectory}/bin:/run/current-system/sw/bin:/usr/bin:/bin";
         } // cfg.environment;
-        ProcessType = "Background";
+        # Background throttles disk reads, which stretched a backup from minutes to hours.
+        ProcessType = "Standard";
+        Nice = 10;
         StandardOutPath = "${config.home.homeDirectory}/Library/Logs/session-recovery-${name}.log";
         StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/session-recovery-${name}.log";
       } // job.schedule;
