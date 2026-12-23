@@ -52,7 +52,7 @@ def collect_workspaces(config, sessions):
     def under_unavailable_root(path):
         return any(Path(path).absolute().is_relative_to(root) for root in unavailable)
 
-    for cwd in {s.cwd for s in sessions if s.cwd}:
+    for cwd in {s.cwd for s in sessions if s.cwd and config.session_workspaces}:
         if not under_unavailable_root(cwd) and Path(cwd).is_dir():
             try:
                 result = subprocess.run(

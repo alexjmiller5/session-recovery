@@ -508,3 +508,22 @@ def test_cloud_evicted_git_metadata_is_reported_distinctly(configured, tmp_path,
 
     errors = backup(c)["errors"]
     assert errors == [f"Workspace capture failed: {root} (Git metadata not downloaded locally)"]
+
+
+def test_session_workspaces_can_be_disabled(tmp_path):
+    import subprocess
+    from types import SimpleNamespace
+
+    from session_recovery.backup import collect_workspaces
+
+    c = fixture_config(tmp_path)
+    root = tmp_path / "worktree"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    c.state_dir.mkdir(parents=True, exist_ok=True)
+    sessions = [SimpleNamespace(cwd=str(root))]
+    assert collect_workspaces(c, sessions)[0]
+    c.state_dir = tmp_path / "fresh-state"
+    c.state_dir.mkdir()
+    c.session_workspaces = False
+    assert collect_workspaces(c, sessions) == ({}, [])

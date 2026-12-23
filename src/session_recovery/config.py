@@ -29,6 +29,7 @@ class Config(BaseModel):
     rex_command: list[str] = []
     workspace_roots: list[Path] = []
     workspace_search_roots: list[Path] = []
+    session_workspaces: bool = True
     artifact_roots: list[Path] = []
     max_file_bytes: int = Field(default=128 * 1024 * 1024, gt=0)
     recent_days: int = Field(default=30, ge=1)
