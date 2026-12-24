@@ -20,7 +20,7 @@ def verification(config, kind):
 
 
 def check(config, *, scheduled=False):
-    args = ["check", "--read-data-subset=5%", "--no-cache"]
+    args = ["check", "--read-data-subset=5%", "--with-cache"]
     for key, value in config.integrity_backend_options.items():
         args.extend(["--option", f"{key}={value}"])
     Restic(config).run(args, retry_lock="15m")
