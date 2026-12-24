@@ -86,6 +86,8 @@ def test_integrity_uses_bounded_lock_wait_and_reports_only_verified_success(tmp_
 @pytest.mark.parametrize(("operation", "hours"), [("check", 4), ("backup", 1)])
 def test_only_integrity_has_a_longer_timeout(tmp_path, monkeypatch, operation, hours):
     def run(command, **options):
+        if command[1] == "unlock":
+            return SimpleNamespace(returncode=0, stdout="")
         assert options["timeout"] == hours * 3600
         return SimpleNamespace(returncode=0, stdout="")
 
