@@ -76,9 +76,6 @@ def maintenance(config, apply=False):
     fresh = backup(config, blocking=True)
     if not fresh["coverage_complete"]:
         raise ValueError("Incomplete fresh discovery blocks maintenance")
-    restic = Restic(config)
-    # A killed backup leaves its lock behind and prune needs an exclusive one; unlock drops stale locks only.
-    restic.run(["unlock"])
-    restic.run(args + ["--prune"])
+    Restic(config).run(args + ["--prune"])
     check(config)
     return {"pruned": True}

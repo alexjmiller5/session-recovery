@@ -25,6 +25,15 @@ class Restic:
                 env[name] = command_value(argv)
         env["RESTIC_REPOSITORY"] = self.config.repository
         env["RESTIC_CACHE_DIR"] = str(self.config.state_dir / "restic-cache")
+        if operation in {"backup", "check", "forget"}:
+            # A killed job leaves its lock behind and blocks every later one; unlock drops stale locks only.
+            subprocess.run(
+                [self.config.restic, "unlock"],
+                env=env,
+                capture_output=True,
+                timeout=600,
+                check=False,
+            )
         p = subprocess.run(
             [self.config.restic, *args],
             cwd=cwd,
