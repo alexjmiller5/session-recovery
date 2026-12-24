@@ -73,12 +73,18 @@ def test_integrity_uses_bounded_lock_wait_and_reports_only_verified_success(tmp_
     maintenance.check(config)
     assert calls == [(["check", "--read-data-subset=5%", "--with-cache"], "15m")]
     maintenance.check(config, scheduled=True)
-    assert calls[-2:] == [(["check", "--read-data-subset=5%", "--with-cache"], "15m"), ["integrity"]]
+    assert calls[-2:] == [
+        (["check", "--read-data-subset=5%", "--with-cache"], "15m"),
+        ["integrity"],
+    ]
 
     config.integrity_backend_options = {"s3.connections": "24"}
     maintenance.check(config, scheduled=True)
     assert calls[-2:] == [
-        (["check", "--read-data-subset=5%", "--with-cache", "--option", "s3.connections=24"], "15m"),
+        (
+            ["check", "--read-data-subset=5%", "--with-cache", "--option", "s3.connections=24"],
+            "15m",
+        ),
         ["integrity"],
     ]
 
